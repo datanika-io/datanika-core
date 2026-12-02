@@ -248,6 +248,12 @@ SECURITY_FLOORS: dict[str, tuple[str, str]] = {
     "python-dotenv": ("1.2.2", "CVE-2026-28684 (1.2.2) symlink following in set_key"),
     "requests": ("2.33.0", "CVE-2026-25645 (2.33.0) temp file reuse in extract_zipped_paths()"),
     "setuptools": ("83.0.0", "CVE-2026-59890 (83.0.0) MANIFEST.in exclusion bypass in an sdist"),
+    "semver": (
+        "3.1.3",
+        "CVE-2026-140095 (3.1.3) super-quadratic matching of a version string. "
+        "Transitive via dlt, which requires semver>=3.0.0 and states no ceiling. "
+        "3.2.0 is not required to clear it. dlt stays at 1.21.0.",
+    ),
     "fsspec": (
         "2026.6.0",
         "CVE-2026-104851 (2026.6.0) / GHSA-27vj-qcqg-25rc server-side template injection "

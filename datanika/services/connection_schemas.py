@@ -476,6 +476,12 @@ CONFIG_SCHEMAS: dict[str, dict] = {
             "sasl_mechanism": _str("PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512 (default PLAIN)"),
             "sasl_plain_username": _str("SASL username"),
             "sasl_plain_password": _str("SASL password", sensitive=True),
+            # Optional. Absent on a connection that has no registry, so the
+            # published page's three-against-seven field count stays the seven
+            # fields above. core#1731. The page itself is a landing change.
+            "schema_registry_url": _str("Schema Registry URL"),
+            "schema_registry_username": _str("Schema Registry username"),
+            "schema_registry_password": _str("Schema Registry password", sensitive=True),
         },
         # core#1607. A blank `group_id` uses `datanika-consumer`. The property
         # stays; the form does not refuse a blank.

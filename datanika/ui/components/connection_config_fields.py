@@ -1098,6 +1098,36 @@ def kafka_fields() -> rx.Component:
             value=ConnectionState.form_sasl_plain_password,
             on_change=ConnectionState.set_form_sasl_plain_password,
         ),
+        # Optional, and blank on a connection that has no registry. The published
+        # page still counts the seven fields above; these three are separate.
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_url"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-url",
+        ),
+        config_input(
+            "schema_registry_url",
+            value=ConnectionState.form_schema_registry_url,
+            on_change=ConnectionState.set_form_schema_registry_url,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_username"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-username",
+        ),
+        config_input(
+            "schema_registry_username",
+            value=ConnectionState.form_schema_registry_username,
+            on_change=ConnectionState.set_form_schema_registry_username,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_password"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-password",
+        ),
+        config_input(
+            "schema_registry_password",
+            secret=True,
+            value=ConnectionState.form_schema_registry_password,
+            on_change=ConnectionState.set_form_schema_registry_password,
+        ),
         spacing="2",
         width="100%",
     )

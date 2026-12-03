@@ -715,6 +715,10 @@ class ConnectionState(BaseState):
     form_sasl_mechanism: str = ""  # Kafka
     form_sasl_plain_username: str = ""  # Kafka
     form_sasl_plain_password: str = ""  # Kafka
+    # core#1731. Blank means no registry: the loader keeps _kafka_record.
+    form_schema_registry_url: str = ""  # Kafka
+    form_schema_registry_username: str = ""  # Kafka
+    form_schema_registry_password: str = ""  # Kafka
 
     # Pipeline template currently driving the form prefill (empty = none).
     # Set when the user clicks a card on /pipelines/templates and arrives
@@ -1011,6 +1015,15 @@ class ConnectionState(BaseState):
 
     def set_form_sasl_plain_password(self, value: str):
         self._set_config_field("form_sasl_plain_password", value)
+
+    def set_form_schema_registry_url(self, value: str):
+        self._set_config_field("form_schema_registry_url", value)
+
+    def set_form_schema_registry_username(self, value: str):
+        self._set_config_field("form_schema_registry_username", value)
+
+    def set_form_schema_registry_password(self, value: str):
+        self._set_config_field("form_schema_registry_password", value)
 
     def _record_uploaded_file(self, file_id: int, original_name: str) -> None:
         """Store the uploaded file on the form, and invalidate the verdict.
@@ -1366,6 +1379,12 @@ class ConnectionState(BaseState):
                 config["sasl_plain_username"] = self.form_sasl_plain_username
             if self.form_sasl_plain_password:
                 config["sasl_plain_password"] = self.form_sasl_plain_password
+            if self.form_schema_registry_url:
+                config["schema_registry_url"] = self.form_schema_registry_url
+            if self.form_schema_registry_username:
+                config["schema_registry_username"] = self.form_schema_registry_username
+            if self.form_schema_registry_password:
+                config["schema_registry_password"] = self.form_schema_registry_password
 
         elif t == "pipedrive":
             if self.form_api_key:
@@ -1502,6 +1521,9 @@ class ConnectionState(BaseState):
         self.form_sasl_mechanism = ""
         self.form_sasl_plain_username = ""
         self.form_sasl_plain_password = ""
+        self.form_schema_registry_url = ""
+        self.form_schema_registry_username = ""
+        self.form_schema_registry_password = ""
         self.error_message = ""
         # Assigned directly rather than via `_clear_test_verdict`: this function
         # already cleared both halves correctly, and it is borrowed by a
@@ -1578,6 +1600,9 @@ class ConnectionState(BaseState):
         self.form_sasl_mechanism = ""
         self.form_sasl_plain_username = ""
         self.form_sasl_plain_password = ""
+        self.form_schema_registry_url = ""
+        self.form_schema_registry_username = ""
+        self.form_schema_registry_password = ""
 
         if conn_type in _DB_TYPES:
             self.form_host = config.get("host", "")
@@ -1699,6 +1724,9 @@ class ConnectionState(BaseState):
             self.form_sasl_mechanism = config.get("sasl_mechanism", "")
             self.form_sasl_plain_username = config.get("sasl_plain_username", "")
             self.form_sasl_plain_password = config.get("sasl_plain_password", "")
+            self.form_schema_registry_url = config.get("schema_registry_url", "")
+            self.form_schema_registry_username = config.get("schema_registry_username", "")
+            self.form_schema_registry_password = config.get("schema_registry_password", "")
         elif conn_type == "pipedrive":
             self.form_api_key = config.get("api_key", "")
         elif conn_type == "asana":
@@ -1873,8 +1901,9 @@ class ConnectionState(BaseState):
         ``get_connection_config``, which decrypts, and hands the result to
         ``_populate_form_from_config``, which writes it into ``form_password``,
         ``form_aws_secret_access_key``, ``form_service_account_json``,
-        ``form_client_secret``, ``form_refresh_token`` and (core#1054)
-        ``form_sasl_plain_password`` — all public Reflex state vars, all
+        ``form_client_secret``, ``form_refresh_token``, (core#1054)
+        ``form_sasl_plain_password`` and (core#1731)
+        ``form_schema_registry_password`` — all public Reflex state vars, all
         serialized to the caller's browser.
 
         The Edit button is wrapped in ``rx.cond(AuthState.can_edit, ...)``, which

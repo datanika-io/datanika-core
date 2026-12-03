@@ -90,7 +90,7 @@ class ConnectionVerdict(NamedTuple):
 #
 # ⚠️ `gs://` and `az://` still resolve in fsspec, but do NOT turn that into
 # user-facing copy suggesting an alternative: there is no `gcs` or `azure`
-# ConnectionType — checked, 37 members, none of them an object store other than
+# ConnectionType — checked, 38 members, none of them an object store other than
 # this one. "Use GCS instead" would name a connector that does not exist, which
 # is a worse falsehood than the one being fixed here.
 #
@@ -142,6 +142,7 @@ SOURCE_TYPES = {
     "kafka",
     "openapi",
     "servicenow",
+    "sharepoint",
 }
 
 #: Types that can serve as destinations — i.e. that dlt can LOAD into.
@@ -517,6 +518,7 @@ _NON_DB_TYPES = {
     ConnectionType.KAFKA,
     ConnectionType.OPENAPI,
     ConnectionType.SERVICENOW,
+    ConnectionType.SHAREPOINT,
 }
 
 
@@ -739,6 +741,11 @@ SAAS_PROBE_EXEMPT: dict[str, str] = {
     "servicenow": (
         "Not tested: the Table API call is the load itself, and a probe would "
         "need the table name plus a live instance. The first run reports."
+    ),
+    "sharepoint": (
+        "Not tested: a SharePoint probe would mint a Microsoft Graph token and "
+        "call the site. The list or library lives on the connection, and the "
+        "first run reports."
     ),
 }
 

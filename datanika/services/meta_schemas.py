@@ -9,6 +9,7 @@ from datanika.models.transformation import Materialization
 from datanika.services.transformation_service import TransformationService
 from datanika.services.upload_service import (
     VALID_FILTER_OPS,
+    VALID_MERGE_STRATEGIES,
     VALID_MODES,
     VALID_ROW_ORDERS,
     VALID_SCHEMA_CONTRACT_ENTITIES,
@@ -44,7 +45,9 @@ DLT_CONFIG_SCHEMA: dict = {
             "enum": sorted(VALID_WRITE_DISPOSITIONS),
             "description": (
                 "append: insert rows. replace: drop and recreate table. "
-                "merge: upsert by primary_key (requires merge_config in full_database mode). "
+                "merge: match rows already in the destination. Optional merge_strategy "
+                "selects scd2, upsert, or insert-only; omitted means delete-insert. "
+                "full_database merge requires merge_config. "
                 "If omitted, SaaS, OpenAPI and file sources replace their tables on every run, "
                 "because every run re-fetches every record; other sources use what each resource "
                 "declares, else append. For a non-SQL source, append sent together with mode is "
@@ -67,6 +70,30 @@ DLT_CONFIG_SCHEMA: dict = {
                 {"type": "array", "items": {"type": "string"}},
             ],
             "description": ("Primary key column(s) for merge disposition (single_table mode)."),
+        },
+        "merge_strategy": {
+            "type": "string",
+            "enum": sorted(VALID_MERGE_STRATEGIES),
+            "description": (
+                "How a merge load matches rows. Omitted or delete-insert deletes "
+                "destination rows in the merge scope and inserts the loaded rows. "
+                "scd2 retires the previous version and inserts the new one, and may "
+                "use merge_key without a primary key. upsert updates the stored row "
+                "when the primary key already exists. insert-only inserts a new "
+                "primary key and leaves an existing row unchanged. upsert and "
+                "insert-only require primary_key and do not accept merge_key. "
+                "cdc is not a supported strategy."
+            ),
+        },
+        "merge_key": {
+            "oneOf": [
+                {"type": "string"},
+                {"type": "array", "items": {"type": "string"}},
+            ],
+            "description": (
+                "Column(s) that identify a row for scd2 when there is no primary key "
+                "(single_table mode). upsert and insert-only do not accept it."
+            ),
         },
         "source_schema": {
             "type": "string",
@@ -95,7 +122,8 @@ DLT_CONFIG_SCHEMA: dict = {
             "type": "object",
             "description": (
                 "Per-table merge config (full_database mode + merge disposition). "
-                "Keys are table names, values are {primary_key: str | [str]}."
+                "Keys are table names. Each value needs primary_key, or merge_key "
+                "when merge_strategy is scd2."
             ),
             "additionalProperties": {
                 "type": "object",
@@ -106,8 +134,17 @@ DLT_CONFIG_SCHEMA: dict = {
                             {"type": "array", "items": {"type": "string"}},
                         ],
                     },
+                    "merge_key": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ],
+                    },
                 },
-                "required": ["primary_key"],
+                "anyOf": [
+                    {"required": ["primary_key"]},
+                    {"required": ["merge_key"]},
+                ],
             },
         },
         "batch_size": {

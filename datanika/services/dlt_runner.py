@@ -334,6 +334,10 @@ INTERNAL_CONFIG_KEYS = {
     "sheet_names",
     "collection_names",
     "merge_config",
+    # core#1728. Read here and turned into dlt's merge disposition. Neither is a
+    # pipeline.run argument: merge_key is a resource hint, and merge_strategy is ours.
+    "merge_strategy",
+    "merge_key",
     "query",
     # --- builder-specific keys -------------------------------------------
     # Anything a builder reads out of `dlt_config` MUST be listed here.
@@ -385,6 +389,19 @@ INTERNAL_CONFIG_KEYS = {
     "metrics",
     "end_date",
 }
+
+
+def _merge_disposition(strategy: str | None) -> str | dict:
+    """dlt's write disposition for a SQL merge load.
+
+    Omitted and ``delete-insert`` stay the string ``merge``. The other strategies
+    are the dict form dlt's loader reads. Callers pass this only for SQL sources;
+    Google Ads and Google Analytics keep the string ``merge`` on their own path.
+    """
+    if strategy in (None, "", "delete-insert"):
+        return "merge"
+    return {"disposition": "merge", "strategy": strategy}
+
 
 # Client-side row-filter lambdas — applied AFTER source yield.
 #
@@ -3476,21 +3493,43 @@ class DltRunnerService:
                 filter_fn = FILTER_OPS[f["op"]](f["column"], f["value"])
                 source.add_filter(filter_fn)
 
-        # Apply per-table merge hints for full_database mode
+        # Apply per-table merge hints for full_database mode.
+        # ``write_disposition`` is read off the run kwargs, not via ``dlt_config.get``:
+        # that key is forwarded to ``pipeline.run`` and must stay out of INTERNAL_CONFIG_KEYS.
         merge_config = dlt_config.get("merge_config")
-        if merge_config and dlt_config.get("mode", "full_database") == "full_database":
-            for resource_name, resource in source.resources.items():
-                if resource_name in merge_config:
-                    pk = merge_config[resource_name]["primary_key"]
-                    resource.apply_hints(write_disposition="merge", primary_key=pk)
-                else:
-                    resource.apply_hints(write_disposition="append")
-
         run_kwargs = {k: v for k, v in dlt_config.items() if k not in INTERNAL_CONFIG_KEYS}
+        chosen_disposition = run_kwargs.get("write_disposition")
         # When merge_config is used, write_disposition/primary_key are applied per-resource
         if merge_config:
             run_kwargs.pop("write_disposition", None)
             run_kwargs.pop("primary_key", None)
+        sql_merge = source_type in self.SUPPORTED_SOURCE_TYPES and chosen_disposition == "merge"
+        merge_disposition = _merge_disposition(dlt_config.get("merge_strategy"))
+        if merge_config and dlt_config.get("mode", "full_database") == "full_database":
+            for resource_name, resource in source.resources.items():
+                if resource_name in merge_config:
+                    entry = merge_config[resource_name]
+                    hints: dict = {
+                        "write_disposition": merge_disposition if sql_merge else "merge",
+                    }
+                    primary_key = entry.get("primary_key")
+                    if primary_key:
+                        hints["primary_key"] = primary_key
+                    merge_key = entry.get("merge_key")
+                    if merge_key:
+                        hints["merge_key"] = merge_key
+                    resource.apply_hints(**hints)
+                else:
+                    resource.apply_hints(write_disposition="append")
+        elif sql_merge:
+            run_kwargs["write_disposition"] = merge_disposition
+            merge_key = dlt_config.get("merge_key")
+            if merge_key:
+                # single_table builds a resource (`sql_table`). full_database builds a source.
+                resources = getattr(source, "resources", None)
+                targets = resources.values() if resources is not None else (source,)
+                for resource in targets:
+                    resource.apply_hints(merge_key=merge_key)
         # core#1336. Until the form stopped storing it, every structured upload saved the SQL
         # block's hidden default, `append`, including sources that never render that block. Passed
         # at run level it overrode every resource, so each re-run landed every record again. For

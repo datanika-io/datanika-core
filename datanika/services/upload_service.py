@@ -15,6 +15,8 @@ from datanika.services.incremental_identity import refuses_incremental
 from datanika.services.naming import to_snake_case, validate_name
 
 VALID_WRITE_DISPOSITIONS = {"append", "replace", "merge"}
+# dlt also ships ``cdc``. A merge load does not accept it (core#1728).
+VALID_MERGE_STRATEGIES = {"delete-insert", "scd2", "upsert", "insert-only"}
 VALID_MODES = {"single_table", "full_database"}
 VALID_ROW_ORDERS = {"asc", "desc"}
 VALID_SCHEMA_CONTRACT_ENTITIES = {"tables", "columns", "data_type"}
@@ -33,6 +35,56 @@ INTERNAL_CONFIG_KEYS = {
 
 validate_upload_name = partial(validate_name, entity_label="Upload")
 to_dataset_name = to_snake_case
+
+
+def _explicit_merge_strategy(dlt_config: dict) -> str | None:
+    """The chosen strategy, or ``None`` when the load stays delete-insert.
+
+    A missing value and a blank value are the same choice: dlt's string
+    ``merge`` already delete-inserts.
+    """
+    if "merge_strategy" not in dlt_config:
+        return None
+    strategy = dlt_config["merge_strategy"]
+    if strategy is None or strategy == "":
+        return None
+    allowed = sorted(VALID_MERGE_STRATEGIES)
+    if not isinstance(strategy, str) or strategy not in VALID_MERGE_STRATEGIES:
+        raise UploadConfigError(f"merge_strategy must be one of {allowed}, got {strategy!r}")
+    return strategy
+
+
+def _key_present(value) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return bool(value) and all(isinstance(item, str) and item.strip() for item in value)
+    return False
+
+
+def _require_merge_keys(cfg: dict, strategy: str | None, *, missing_primary_key: str) -> None:
+    """Keys a merge load is allowed to carry.
+
+    ``upsert`` and ``insert-only`` match on ``primary_key`` only. ``scd2`` may
+    name the row with ``merge_key`` and no primary key. Delete-insert keeps the
+    message the form already shows.
+    """
+    if strategy in {"upsert", "insert-only"}:
+        if "merge_key" in cfg:
+            raise UploadConfigError(f"merge_strategy '{strategy}' does not accept 'merge_key'")
+        if not _key_present(cfg.get("primary_key")):
+            raise UploadConfigError(f"merge_strategy '{strategy}' requires a 'primary_key' field")
+        return
+    if strategy == "scd2":
+        has_primary = _key_present(cfg.get("primary_key"))
+        has_merge = _key_present(cfg.get("merge_key"))
+        if not has_primary and not has_merge:
+            raise UploadConfigError(
+                "merge_strategy 'scd2' requires a 'primary_key' or a 'merge_key'"
+            )
+        return
+    if "primary_key" not in cfg:
+        raise UploadConfigError(missing_primary_key)
 
 
 class UploadConfigError(UserFacingError):
@@ -204,6 +256,9 @@ class UploadService:
             raise UploadConfigError(
                 f"write_disposition must be one of {VALID_WRITE_DISPOSITIONS}, got '{disposition}'"
             )
+        strategy = _explicit_merge_strategy(dlt_config)
+        if strategy is not None and disposition != "merge":
+            raise UploadConfigError("merge_strategy requires write_disposition 'merge'")
 
         # -- mode validation --
         mode = dlt_config.get("mode", "full_database")
@@ -217,8 +272,12 @@ class UploadService:
                 raise UploadConfigError("single_table mode does not accept 'table_names'")
             if "merge_config" in dlt_config:
                 raise UploadConfigError("single_table mode does not accept 'merge_config'")
-            if disposition == "merge" and "primary_key" not in dlt_config:
-                raise UploadConfigError("write_disposition 'merge' requires a 'primary_key' field")
+            if disposition == "merge":
+                _require_merge_keys(
+                    dlt_config,
+                    strategy,
+                    missing_primary_key="write_disposition 'merge' requires a 'primary_key' field",
+                )
             incremental = dlt_config.get("incremental")
             if incremental is not None:
                 if not isinstance(incremental, dict) or "cursor_path" not in incremental:
@@ -245,16 +304,27 @@ class UploadService:
                 for table_name, table_cfg in merge_config.items():
                     if not isinstance(table_cfg, dict):
                         raise UploadConfigError(f"merge_config entry '{table_name}' must be a dict")
-                    if "primary_key" not in table_cfg:
-                        raise UploadConfigError(
+                    _require_merge_keys(
+                        table_cfg,
+                        strategy,
+                        missing_primary_key=(
                             f"merge_config entry '{table_name}' requires 'primary_key'"
-                        )
-                    pk = table_cfg["primary_key"]
-                    if not isinstance(pk, (str, list)):
-                        raise UploadConfigError(
-                            f"merge_config entry '{table_name}': "
-                            "primary_key must be a string or list"
-                        )
+                        ),
+                    )
+                    if "primary_key" in table_cfg:
+                        pk = table_cfg["primary_key"]
+                        if not isinstance(pk, (str, list)):
+                            raise UploadConfigError(
+                                f"merge_config entry '{table_name}': "
+                                "primary_key must be a string or list"
+                            )
+                    if "merge_key" in table_cfg:
+                        merge_key = table_cfg["merge_key"]
+                        if not isinstance(merge_key, (str, list)):
+                            raise UploadConfigError(
+                                f"merge_config entry '{table_name}': "
+                                "merge_key must be a string or list"
+                            )
 
         # -- batch_size --
         batch_size = dlt_config.get("batch_size")

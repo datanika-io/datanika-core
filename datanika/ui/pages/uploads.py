@@ -314,7 +314,7 @@ def upload_form() -> rx.Component:
                         UploadState.form_write_disposition == "merge",
                         rx.vstack(
                             rx.text(_t["uploads.merge_strategy"], size="2", weight="bold"),
-                            # Orphan scan reads `_t["..."]` only, not info_tooltip("...").
+                            # An info_tooltip argument is invisible to the orphan scan.
                             rx.text(
                                 _t["tooltip.merge_strategy"],
                                 size="1",

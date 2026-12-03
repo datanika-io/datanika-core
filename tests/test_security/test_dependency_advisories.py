@@ -252,7 +252,7 @@ SECURITY_FLOORS: dict[str, tuple[str, str]] = {
         "3.1.3",
         "CVE-2026-140095 (3.1.3) super-quadratic matching of a version string. "
         "Transitive via dlt, which requires semver>=3.0.0 and states no ceiling. "
-        "3.2.0 is not required to clear it. dlt stays at 1.21.0.",
+        "3.2.0 is not required to clear it. dlt 1.33.0 still states no semver ceiling.",
     ),
     "fsspec": (
         "2026.6.0",

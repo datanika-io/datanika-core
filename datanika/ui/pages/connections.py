@@ -72,6 +72,8 @@ PICKER_TYPES: list[str] = [
     "kafka",
     # ITSM
     "servicenow",
+    # Microsoft 365
+    "sharepoint",
 ]
 
 

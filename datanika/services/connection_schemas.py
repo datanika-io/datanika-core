@@ -498,6 +498,23 @@ CONFIG_SCHEMAS: dict[str, dict] = {
         },
         required=["instance", "username", "password", "table"],
     ),
+    # core#1730. One type. `mode` is list or files. List sync needs `list_title`;
+    # file sync needs `file_type` and `table_name`. The builder refuses a blank.
+    "sharepoint": _schema(
+        {
+            "tenant_id": _str("Directory (tenant) ID"),
+            "client_id": _str("Application (client) ID"),
+            "client_secret": _str("Client secret", sensitive=True),
+            "site_id": _str("SharePoint site ID"),
+            "mode": _str("list or files"),
+            "list_title": _str("List title, when mode is list"),
+            "library": _str("Document library name. Blank uses the site's default library"),
+            "folder_path": _str("Folder path inside the library. Blank is the library root"),
+            "file_type": _str("csv, jsonl, parquet, or excel, when mode is files"),
+            "table_name": _str("Destination table name, when mode is files"),
+        },
+        required=["tenant_id", "client_id", "client_secret", "site_id", "mode"],
+    ),
 }
 
 

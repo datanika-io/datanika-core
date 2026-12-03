@@ -62,6 +62,7 @@ _VERDICT_KEYS = {
     "not_tested_google_ads": "connections.test_not_tested_google_ads",
     "not_tested_kafka": "connections.test_not_tested_kafka",
     "not_tested_servicenow": "connections.test_not_tested_servicenow",
+    "not_tested_sharepoint": "connections.test_not_tested_sharepoint",
 }
 
 #: Refusal `reason` → i18n key. Same split and the same two reasons as
@@ -117,6 +118,7 @@ NON_SQL_SOURCE_TYPES = (
         "rest_api",
         "kafka",
         "servicenow",
+        "sharepoint",
         # Resources come from the uploaded spec, not from a SQL schema.
         "openapi",
     }
@@ -369,6 +371,13 @@ _REQUIRED_FORM_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("password", "Password"),
         ("table", "Table"),
     ),
+    "sharepoint": (
+        ("tenant_id", "Directory ID"),
+        ("client_id", "Application ID"),
+        ("client_secret", "Client secret"),
+        ("site_id", "Site ID"),
+        ("mode", "Mode"),
+    ),
     "notion": (("api_key", "API Key"),),
     "pipedrive": (("api_key", "API Key"),),
     "salesforce": (("api_key", "Access Token"), ("instance_url", "Instance URL")),
@@ -438,6 +447,9 @@ def _validate_connection_form(
     instance: str = "",
     username: str = "",
     table: str = "",
+    tenant_id: str = "",
+    site_id: str = "",
+    mode: str = "",
 ) -> str:
     """Return an error message if required fields are missing, or '' if valid."""
     if not name.strip():
@@ -535,6 +547,9 @@ def _validate_connection_form(
             "username": username,
             "password": password,
             "table": table,
+            "tenant_id": tenant_id,
+            "site_id": site_id,
+            "mode": mode,
             "host": host,
             "path": path,
         }
@@ -737,6 +752,14 @@ class ConnectionState(BaseState):
     form_instance: str = ""  # ServiceNow
     form_username: str = ""  # ServiceNow
     form_table: str = ""  # ServiceNow
+    form_tenant_id: str = ""  # SharePoint
+    form_site_id: str = ""  # SharePoint
+    form_mode: str = ""  # SharePoint list or files
+    form_list_title: str = ""  # SharePoint
+    form_library: str = ""  # SharePoint
+    form_folder_path: str = ""  # SharePoint
+    form_file_type: str = ""  # SharePoint
+    form_table_name: str = ""  # SharePoint
 
     # Pipeline template currently driving the form prefill (empty = none).
     # Set when the user clicks a card on /pipelines/templates and arrives
@@ -1052,6 +1075,30 @@ class ConnectionState(BaseState):
     def set_form_table(self, value: str):
         self._set_config_field("form_table", value)
 
+    def set_form_tenant_id(self, value: str):
+        self._set_config_field("form_tenant_id", value)
+
+    def set_form_site_id(self, value: str):
+        self._set_config_field("form_site_id", value)
+
+    def set_form_mode(self, value: str):
+        self._set_config_field("form_mode", value)
+
+    def set_form_list_title(self, value: str):
+        self._set_config_field("form_list_title", value)
+
+    def set_form_library(self, value: str):
+        self._set_config_field("form_library", value)
+
+    def set_form_folder_path(self, value: str):
+        self._set_config_field("form_folder_path", value)
+
+    def set_form_file_type(self, value: str):
+        self._set_config_field("form_file_type", value)
+
+    def set_form_table_name(self, value: str):
+        self._set_config_field("form_table_name", value)
+
     def _record_uploaded_file(self, file_id: int, original_name: str) -> None:
         """Store the uploaded file on the form, and invalidate the verdict.
 
@@ -1144,6 +1191,9 @@ class ConnectionState(BaseState):
             instance=self.form_instance,
             username=self.form_username,
             table=self.form_table,
+            tenant_id=self.form_tenant_id,
+            site_id=self.form_site_id,
+            mode=self.form_mode,
         )
 
     def _build_config(self) -> dict:
@@ -1426,6 +1476,28 @@ class ConnectionState(BaseState):
             if self.form_table:
                 config["table"] = self.form_table
 
+        elif t == "sharepoint":
+            if self.form_tenant_id:
+                config["tenant_id"] = self.form_tenant_id
+            if self.form_client_id:
+                config["client_id"] = self.form_client_id
+            if self.form_client_secret:
+                config["client_secret"] = self.form_client_secret
+            if self.form_site_id:
+                config["site_id"] = self.form_site_id
+            if self.form_mode:
+                config["mode"] = self.form_mode
+            if self.form_list_title:
+                config["list_title"] = self.form_list_title
+            if self.form_library:
+                config["library"] = self.form_library
+            if self.form_folder_path:
+                config["folder_path"] = self.form_folder_path
+            if self.form_file_type:
+                config["file_type"] = self.form_file_type
+            if self.form_table_name:
+                config["table_name"] = self.form_table_name
+
         elif t == "pipedrive":
             if self.form_api_key:
                 config["api_key"] = self.form_api_key
@@ -1567,6 +1639,14 @@ class ConnectionState(BaseState):
         self.form_instance = ""
         self.form_username = ""
         self.form_table = ""
+        self.form_tenant_id = ""
+        self.form_site_id = ""
+        self.form_mode = ""
+        self.form_list_title = ""
+        self.form_library = ""
+        self.form_folder_path = ""
+        self.form_file_type = ""
+        self.form_table_name = ""
         self.error_message = ""
         # Assigned directly rather than via `_clear_test_verdict`: this function
         # already cleared both halves correctly, and it is borrowed by a
@@ -1649,6 +1729,14 @@ class ConnectionState(BaseState):
         self.form_instance = ""
         self.form_username = ""
         self.form_table = ""
+        self.form_tenant_id = ""
+        self.form_site_id = ""
+        self.form_mode = ""
+        self.form_list_title = ""
+        self.form_library = ""
+        self.form_folder_path = ""
+        self.form_file_type = ""
+        self.form_table_name = ""
 
         if conn_type in _DB_TYPES:
             self.form_host = config.get("host", "")
@@ -1778,6 +1866,17 @@ class ConnectionState(BaseState):
             self.form_username = config.get("username", "")
             self.form_password = config.get("password", "")
             self.form_table = config.get("table", "")
+        elif conn_type == "sharepoint":
+            self.form_tenant_id = config.get("tenant_id", "")
+            self.form_client_id = config.get("client_id", "")
+            self.form_client_secret = config.get("client_secret", "")
+            self.form_site_id = config.get("site_id", "")
+            self.form_mode = config.get("mode", "")
+            self.form_list_title = config.get("list_title", "")
+            self.form_library = config.get("library", "")
+            self.form_folder_path = config.get("folder_path", "")
+            self.form_file_type = config.get("file_type", "")
+            self.form_table_name = config.get("table_name", "")
         elif conn_type == "pipedrive":
             self.form_api_key = config.get("api_key", "")
         elif conn_type == "asana":

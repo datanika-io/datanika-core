@@ -22,6 +22,7 @@ import json
 import pytest
 
 from datanika.services.dlt_runner import DltRunnerError, DltRunnerService
+from datanika.services.upload_service import UploadService
 
 duckdb = pytest.importorskip("duckdb", reason="file-source loads assert against a real DuckDB")
 
@@ -253,3 +254,53 @@ class TestUnreadableFormatsRefuseInsteadOfGuessing:
     def test_an_unknown_file_format_is_rejected(self, svc):
         with pytest.raises(DltRunnerError, match="Unsupported file_format"):
             svc.build_source("s3", {}, {"bucket_url": "s3://b", "file_format": "avro"})
+
+
+class TestFileSourceMergeConfig:
+    def test_a_merge_config_without_mode_loads_and_merges(self, tmp_path):
+        """core#1738. Omitted mode is full_database, which requires merge_config.
+
+        The file builder returns one resource named by table_name. A second file
+        that updates one key and adds another must keep the untouched row.
+        """
+        config = {
+            "write_disposition": "merge",
+            "table_name": "qa1725rows",
+            "merge_config": {"qa1725rows": {"primary_key": "id"}},
+        }
+        UploadService.validate_upload_config(config)
+
+        source_dir = tmp_path / "files"
+        source_dir.mkdir()
+        csv_path = source_dir / "rows.csv"
+        csv_path.write_text("id,name\n1,alpha\n2,beta\n", encoding="utf-8")
+        db_path = tmp_path / "dest.duckdb"
+        runner = DltRunnerService(pipelines_dir=str(tmp_path / "pipes"))
+
+        def run():
+            runner.execute(
+                pipeline_id=576,
+                source_type="csv",
+                source_config={},
+                destination_type="duckdb",
+                destination_config={"path": str(db_path)},
+                dlt_config={
+                    **config,
+                    "bucket_url": str(source_dir),
+                    "file_glob": "rows.csv",
+                },
+                dataset_name="probe",
+                pipeline_name="qa1725_file_merge",
+            )
+
+        run()
+        csv_path.write_text("id,name\n2,beta2\n3,gamma\n", encoding="utf-8")
+        run()
+
+        con = duckdb.connect(str(db_path), read_only=True)
+        try:
+            fetched = con.execute('SELECT id, name FROM probe."qa1725rows"').fetchall()
+        finally:
+            con.close()
+        got = sorted((str(row_id), name) for row_id, name in fetched)
+        assert got == [("1", "alpha"), ("2", "beta2"), ("3", "gamma")]

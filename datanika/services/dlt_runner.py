@@ -3551,7 +3551,8 @@ class DltRunnerService:
         sql_merge = source_type in self.SUPPORTED_SOURCE_TYPES and chosen_disposition == "merge"
         merge_disposition = _merge_disposition(dlt_config.get("merge_strategy"))
         if merge_config and dlt_config.get("mode", "full_database") == "full_database":
-            for resource_name, resource in source.resources.items():
+            # A file builder returns one DltResource (core#1738). sql_database returns a source.
+            for resource_name, resource in _resources_of(source):
                 if resource_name in merge_config:
                     entry = merge_config[resource_name]
                     hints: dict = {

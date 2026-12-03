@@ -70,6 +70,8 @@ PICKER_TYPES: list[str] = [
     "facebook_ads",
     # Messaging
     "kafka",
+    # ITSM
+    "servicenow",
 ]
 
 

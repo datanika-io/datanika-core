@@ -32,6 +32,7 @@ from datanika.services.local_file_database import (
     sqlite_uri_filename,
 )
 from datanika.services.mongodb_source import DEFAULT_AUTH_SOURCE as _MONGO_DEFAULT_AUTH_SOURCE
+from datanika.services.servicenow_table import build_servicenow_source as _servicenow_source
 from datanika.services.write_disposition import (
     FULL_FETCH_WRITE_DISPOSITION,
     is_explicit_raw_disposition,
@@ -158,6 +159,9 @@ SUPPORTED_SAAS_TYPES = {
 # Kafka is a streaming source with its own builder
 SUPPORTED_KAFKA_TYPES = {"kafka"}
 
+# ServiceNow Table API. Not a SaaS verified source: its own builder pages by sys_id.
+SUPPORTED_SERVICENOW_TYPES = {"servicenow"}
+
 #: Source types whose upload form does not render the Write Disposition control (core#1336).
 #:
 #: For these a stored ``{"mode": ..., "write_disposition": "append"}`` is the structured form's
@@ -171,6 +175,7 @@ FORM_HIDES_WRITE_DISPOSITION: frozenset[str] = frozenset(
     | SUPPORTED_SHEETS_TYPES
     | SUPPORTED_MONGODB_TYPES
     | SUPPORTED_KAFKA_TYPES
+    | SUPPORTED_SERVICENOW_TYPES
 )
 
 #: Graph API version for the Facebook Ads fallback. Facebook retires versions on
@@ -374,6 +379,9 @@ INTERNAL_CONFIG_KEYS = {
     "schema_registry_url",
     "schema_registry_username",
     "schema_registry_password",
+    # core#1729. The Table API builder reads this. Forwarding it to pipeline.run
+    # raises TypeError after the source is built.
+    "page_size",
     "owner",
     "repo",
     "github_source_type",
@@ -2209,6 +2217,9 @@ class DltRunnerService:
         if connection_type in SUPPORTED_KAFKA_TYPES:
             return self._build_kafka_source(config, dlt_config)
 
+        if connection_type in SUPPORTED_SERVICENOW_TYPES:
+            return self._build_servicenow_source(config, dlt_config)
+
         if connection_type not in self.SUPPORTED_SOURCE_TYPES:
             raise DltRunnerError(f"Unsupported source type: {connection_type}")
 
@@ -3213,6 +3224,13 @@ class DltRunnerService:
             return [_report()]
 
         return _google_ads_source()
+
+    def _build_servicenow_source(self, config: dict, dlt_config: dict):
+        return _servicenow_source(
+            config,
+            table=dlt_config.get("table"),
+            page_size=dlt_config.get("page_size", 10_000),
+        )
 
     def _build_kafka_source(self, config: dict, dlt_config: dict):
         """Build a Kafka source that actually consumes (core#551).

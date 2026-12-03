@@ -365,6 +365,11 @@ INTERNAL_CONFIG_KEYS = {
     "sasl_mechanism",
     "sasl_plain_username",
     "sasl_plain_password",
+    # Schema Registry credentials are connection-only for the same reason as the
+    # SASL keys (core#1731): ``kafka_value_decoder`` refuses them in ``dlt_config``.
+    "schema_registry_url",
+    "schema_registry_username",
+    "schema_registry_password",
     "owner",
     "repo",
     "github_source_type",
@@ -1800,7 +1805,7 @@ KAFKA_PAGE_MESSAGES = 1_000
 KAFKA_PAGE_BYTES = 8 * 1024 * 1024
 
 
-def _kafka_pages(consumer, topics: list[str], group_id: str):
+def _kafka_pages(consumer, topics: list[str], group_id: str, decode=None):
     """Messages from ``consumer`` as rows, in pages, after proving every topic was assigned.
 
     🚨 **The assignment check runs before the first row leaves this generator** (core#1408 AC3).
@@ -1812,6 +1817,8 @@ def _kafka_pages(consumer, topics: list[str], group_id: str):
     With no message at all, the check runs when the iterator ends. Nothing was consumed then
     either.
     """
+    if decode is None:
+        decode = _kafka_record
     checked = False
     page: list[dict] = []
     page_bytes = 0
@@ -1819,7 +1826,7 @@ def _kafka_pages(consumer, topics: list[str], group_id: str):
         if not checked:
             _refuse_unassigned_kafka_topics(topics, consumer.assignment(), group_id)
             checked = True
-        page.append(_kafka_record(message))
+        page.append(decode(message))
         value = message.value
         page_bytes += len(value) if isinstance(value, bytes | bytearray | str) else 0
         if len(page) >= KAFKA_PAGE_MESSAGES or page_bytes >= KAFKA_PAGE_BYTES:
@@ -3261,6 +3268,11 @@ class DltRunnerService:
         auto_offset_reset = dlt_config.get("start_from", "earliest")
         auto_commit = bool(dlt_config.get("enable_auto_commit", True))
         security = _kafka_security_kwargs(config, dlt_config)
+        # Imported here so this module and kafka_registry do not import each other
+        # at load time. No registry URL returns ``_kafka_record`` unchanged.
+        from datanika.services.kafka_registry import kafka_value_decoder
+
+        decode = kafka_value_decoder(config, dlt_config)
 
         @dlt.resource(name="_kafka_consumer", selected=False)
         def _messages():
@@ -3278,7 +3290,7 @@ class DltRunnerService:
             )
             commit_on_close = True
             try:
-                yield from _kafka_pages(consumer, topics, group_id)
+                yield from _kafka_pages(consumer, topics, group_id, decode)
             except DltRunnerError:
                 # Refused before anything was consumed: commit nothing, so the
                 # next run reads the same messages.

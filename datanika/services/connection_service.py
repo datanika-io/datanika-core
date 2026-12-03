@@ -819,6 +819,9 @@ SECRET_CONFIG_KEYS = frozenset(
         # user-visible prose the same way a database one does: kafka-python's
         # bootstrap errors quote the client config, so this is not a formality.
         "sasl_plain_password",
+        # core#1731. A Schema Registry password is a broker-adjacent credential
+        # and kafka-python is not the only place a failed run can quote config.
+        "schema_registry_password",
     }
 )
 

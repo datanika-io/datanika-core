@@ -15,6 +15,8 @@ import json
 import struct
 from collections.abc import Callable
 
+from datanika.errors import UserFacingError
+
 KAFKA_REGISTRY_KEYS = (
     "schema_registry_url",
     "schema_registry_username",
@@ -201,7 +203,7 @@ def _coerce_json(value, spec):
 def _avro_columns(payload: bytes, schema) -> dict:
     value, index = _read_avro(schema, payload, 0)
     if index != len(payload):
-        raise ValueError(f"{len(payload) - index} bytes are left after the Avro value")
+        raise UserFacingError(f"{len(payload) - index} bytes are left after the Avro value")
     if isinstance(value, dict):
         return value
     return {"value": value}
@@ -210,15 +212,15 @@ def _avro_columns(payload: bytes, schema) -> dict:
 def _read_avro(schema, buf: bytes, index: int):
     if isinstance(schema, str):
         if schema not in _PRIMITIVES:
-            raise ValueError(f"unknown Avro type {schema}")
+            raise UserFacingError(f"unknown Avro type {schema}")
         return _read_primitive(schema, buf, index)
     if isinstance(schema, list):
         branch, index = _zigzag(buf, index)
         if branch < 0 or branch >= len(schema):
-            raise ValueError(f"Avro union index {branch} is outside the schema")
+            raise UserFacingError(f"Avro union index {branch} is outside the schema")
         return _read_avro(schema[branch], buf, index)
     if not isinstance(schema, dict):
-        raise ValueError("Avro schema is not a type")
+        raise UserFacingError("Avro schema is not a type")
     kind = schema.get("type")
     if kind == "record":
         row = {}
@@ -229,7 +231,7 @@ def _read_avro(schema, buf: bytes, index: int):
         symbol, index = _zigzag(buf, index)
         symbols = schema.get("symbols") or []
         if symbol < 0 or symbol >= len(symbols):
-            raise ValueError(f"Avro enum index {symbol} is outside the schema")
+            raise UserFacingError(f"Avro enum index {symbol} is outside the schema")
         return symbols[symbol], index
     if kind == "array":
         items = []
@@ -260,7 +262,7 @@ def _read_avro(schema, buf: bytes, index: int):
         return _take(buf, index, size), index + size
     if isinstance(kind, str | list | dict):
         return _read_avro(kind, buf, index)
-    raise ValueError("Avro schema has no type")
+    raise UserFacingError("Avro schema has no type")
 
 
 def _read_primitive(kind: str, buf: bytes, index: int):
@@ -280,14 +282,14 @@ def _read_primitive(kind: str, buf: bytes, index: int):
     if kind == "bytes":
         length, index = _zigzag(buf, index)
         if length < 0:
-            raise ValueError("negative Avro bytes length")
+            raise UserFacingError("negative Avro bytes length")
         return _take(buf, index, length), index + length
     if kind == "string":
         length, index = _zigzag(buf, index)
         if length < 0:
-            raise ValueError("negative Avro string length")
+            raise UserFacingError("negative Avro string length")
         return _take(buf, index, length).decode("utf-8"), index + length
-    raise ValueError(f"unknown Avro type {kind}")
+    raise UserFacingError(f"unknown Avro type {kind}")
 
 
 def _zigzag(buf: bytes, index: int) -> tuple[int, int]:
@@ -300,11 +302,11 @@ def _zigzag(buf: bytes, index: int) -> tuple[int, int]:
         if not byte & 0x80:
             return (result >> 1) ^ -(result & 1), index
         shift += 7
-    raise ValueError("Avro varint is longer than 10 bytes")
+    raise UserFacingError("Avro varint is longer than 10 bytes")
 
 
 def _take(buf: bytes, index: int, size: int) -> bytes:
     end = index + size
     if size < 0 or end > len(buf):
-        raise ValueError("truncated Avro value")
+        raise UserFacingError("truncated Avro value")
     return buf[index:end]

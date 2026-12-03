@@ -313,11 +313,12 @@ def upload_form() -> rx.Component:
                     rx.cond(
                         UploadState.form_write_disposition == "merge",
                         rx.vstack(
-                            rx.hstack(
-                                rx.text(_t["uploads.merge_strategy"], size="2", weight="bold"),
-                                info_tooltip("tooltip.merge_strategy"),
-                                align="center",
-                                spacing="1",
+                            rx.text(_t["uploads.merge_strategy"], size="2", weight="bold"),
+                            # Orphan scan reads `_t["..."]` only, not info_tooltip("...").
+                            rx.text(
+                                _t["tooltip.merge_strategy"],
+                                size="1",
+                                color="var(--gray-11)",
                             ),
                             rx.select(
                                 ["delete-insert", "scd2", "upsert", "insert-only"],

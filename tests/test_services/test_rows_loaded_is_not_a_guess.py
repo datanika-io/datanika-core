@@ -97,17 +97,24 @@ class TestAMeasuredCountIsStillANumber:
 def _resolved_loader_config(tmp_path):
     """dlt's ``LoaderConfiguration`` as the providers actually resolve it.
 
-    ``LOAD_VOLUME_PATH`` must be present or resolution raises
+    ``LOAD_VOLUME_PATH`` must be present during resolution or dlt 1.21 raises
     ``ConfigFieldMissingException`` on an unrelated field — an ERROR, which is the same colour
-    as a failure and would prove nothing about ``raise_on_failed_jobs``.
+    as a failure and would prove nothing about ``raise_on_failed_jobs``. dlt 1.33 then
+    reads that variable for every later load. A pytest tmp that has already been deleted
+    becomes ``normalized/.`` on the next pipeline, so a value this call added does not stay.
     """
     import os
 
     from dlt.common.configuration.resolve import resolve_configuration
     from dlt.load.configuration import LoaderConfiguration
 
+    existed = "LOAD_VOLUME_PATH" in os.environ
     os.environ.setdefault("LOAD_VOLUME_PATH", str(tmp_path))
-    return resolve_configuration(LoaderConfiguration())
+    try:
+        return resolve_configuration(LoaderConfiguration())
+    finally:
+        if not existed:
+            os.environ.pop("LOAD_VOLUME_PATH", None)
 
 
 class TestTheDltDefaultOurRunStatusDependsOn:

@@ -38,6 +38,7 @@ Outcome for the four destinations #577 asks about:
 import dataclasses
 import json
 import tempfile
+import typing
 
 import pytest
 
@@ -108,11 +109,11 @@ def _declared_credential_fields(destination_name: str) -> set[str]:
     import dlt
 
     factory = getattr(dlt.destinations, destination_name)
-    for field in dataclasses.fields(factory.spec):
-        if field.name == "credentials":
-            annotated = field.type
-            break
-    else:  # pragma: no cover - every destination spec has credentials
+    # dlt 1.33 stores ``credentials`` as a string annotation (``from __future__
+    # import annotations``). ``field.type`` is then the name, not the class, and
+    # the scan below reports an empty set — which the anti-vacuity test refuses.
+    annotated = typing.get_type_hints(factory.spec).get("credentials")
+    if annotated is None:  # pragma: no cover - every destination spec has credentials
         raise AssertionError(f"{destination_name} spec declares no credentials field")
 
     names: set[str] = set()

@@ -1342,6 +1342,58 @@ def openapi_fields() -> rx.Component:
     )
 
 
+def servicenow_fields() -> rx.Component:
+    """Fields for a ServiceNow source."""
+    return rx.vstack(
+        rx.el.label(
+            rx.text(_t["connections.servicenow_instance"], " *", size="2", weight="bold"),
+            html_for="cfg-instance",
+        ),
+        config_input(
+            "instance",
+            placeholder="dev12345",
+            value=ConnectionState.form_instance,
+            on_change=ConnectionState.set_form_instance,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_username"], " *", size="2", weight="bold"),
+            html_for="cfg-username",
+        ),
+        config_input(
+            "username",
+            placeholder="loader",
+            value=ConnectionState.form_username,
+            on_change=ConnectionState.set_form_username,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_password"], " *", size="2", weight="bold"),
+            html_for="cfg-password",
+        ),
+        config_input(
+            "password",
+            secret=True,
+            value=ConnectionState.form_password,
+            on_change=ConnectionState.set_form_password,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_table"], " *", size="2", weight="bold"),
+            html_for="cfg-table",
+        ),
+        config_input(
+            "table",
+            placeholder="incident",
+            value=ConnectionState.form_table,
+            on_change=ConnectionState.set_form_table,
+            required=True,
+        ),
+        spacing="2",
+        width="100%",
+    )
+
+
 def type_fields() -> rx.Component:
     """Render the appropriate config fields based on selected connection type."""
     return rx.fragment(
@@ -1396,4 +1448,5 @@ def type_fields() -> rx.Component:
             saas_api_key_fields(),
         ),
         rx.cond(ConnectionState.form_type == "kafka", kafka_fields()),
+        rx.cond(ConnectionState.form_type == "servicenow", servicenow_fields()),
     )

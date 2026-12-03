@@ -487,6 +487,17 @@ CONFIG_SCHEMAS: dict[str, dict] = {
         # stays; the form does not refuse a blank.
         required=["bootstrap_servers", "topics"],
     ),
+    # core#1729. Basic auth against the Table API. The table lives on the
+    # connection so one connection loads one table; an upload may override it.
+    "servicenow": _schema(
+        {
+            "instance": _str("Instance host or subdomain"),
+            "username": _str("Table API username"),
+            "password": _str("Table API password", sensitive=True),
+            "table": _str("Table name"),
+        },
+        required=["instance", "username", "password", "table"],
+    ),
 }
 
 

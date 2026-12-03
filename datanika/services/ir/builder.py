@@ -53,6 +53,7 @@ SAAS_TYPES = frozenset(
         "notion",
         "mongodb",
         "kafka",
+        "servicenow",
         "rest_api",
         "google_sheets",
         "pipedrive",

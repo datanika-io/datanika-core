@@ -141,6 +141,7 @@ SOURCE_TYPES = {
     "asana",
     "kafka",
     "openapi",
+    "servicenow",
 }
 
 #: Types that can serve as destinations — i.e. that dlt can LOAD into.
@@ -515,6 +516,7 @@ _NON_DB_TYPES = {
     ConnectionType.ASANA,
     ConnectionType.KAFKA,
     ConnectionType.OPENAPI,
+    ConnectionType.SERVICENOW,
 }
 
 
@@ -733,6 +735,10 @@ SAAS_PROBE_EXEMPT: dict[str, str] = {
         "Not tested: Kafka is not HTTP. A metadata fetch needs a broker "
         "connection with its own timeout and SASL negotiation, which cannot "
         "share the guarded HTTP session the other probes use."
+    ),
+    "servicenow": (
+        "Not tested: the Table API call is the load itself, and a probe would "
+        "need the table name plus a live instance. The first run reports."
     ),
 }
 

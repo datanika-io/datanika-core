@@ -61,6 +61,7 @@ _VERDICT_KEYS = {
     "not_tested_google_analytics": "connections.test_not_tested_google_analytics",
     "not_tested_google_ads": "connections.test_not_tested_google_ads",
     "not_tested_kafka": "connections.test_not_tested_kafka",
+    "not_tested_servicenow": "connections.test_not_tested_servicenow",
 }
 
 #: Refusal `reason` → i18n key. Same split and the same two reasons as
@@ -115,6 +116,7 @@ NON_SQL_SOURCE_TYPES = (
         "mongodb",
         "rest_api",
         "kafka",
+        "servicenow",
         # Resources come from the uploaded spec, not from a SQL schema.
         "openapi",
     }
@@ -361,6 +363,12 @@ _REQUIRED_FORM_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("api_key", "API Key"),
     ),
     "kafka": (("bootstrap_servers", "Bootstrap Servers"), ("topics", "Topics")),
+    "servicenow": (
+        ("instance", "Instance"),
+        ("username", "Username"),
+        ("password", "Password"),
+        ("table", "Table"),
+    ),
     "notion": (("api_key", "API Key"),),
     "pipedrive": (("api_key", "API Key"),),
     "salesforce": (("api_key", "Access Token"), ("instance_url", "Instance URL")),
@@ -427,6 +435,9 @@ def _validate_connection_form(
     base_id: str = "",
     bootstrap_servers: str = "",
     topics: str = "",
+    instance: str = "",
+    username: str = "",
+    table: str = "",
 ) -> str:
     """Return an error message if required fields are missing, or '' if valid."""
     if not name.strip():
@@ -520,6 +531,10 @@ def _validate_connection_form(
             "base_id": base_id,
             "bootstrap_servers": bootstrap_servers,
             "topics": topics,
+            "instance": instance,
+            "username": username,
+            "password": password,
+            "table": table,
             "host": host,
             "path": path,
         }
@@ -719,6 +734,9 @@ class ConnectionState(BaseState):
     form_schema_registry_url: str = ""  # Kafka
     form_schema_registry_username: str = ""  # Kafka
     form_schema_registry_password: str = ""  # Kafka
+    form_instance: str = ""  # ServiceNow
+    form_username: str = ""  # ServiceNow
+    form_table: str = ""  # ServiceNow
 
     # Pipeline template currently driving the form prefill (empty = none).
     # Set when the user clicks a card on /pipelines/templates and arrives
@@ -1025,6 +1043,15 @@ class ConnectionState(BaseState):
     def set_form_schema_registry_password(self, value: str):
         self._set_config_field("form_schema_registry_password", value)
 
+    def set_form_instance(self, value: str):
+        self._set_config_field("form_instance", value)
+
+    def set_form_username(self, value: str):
+        self._set_config_field("form_username", value)
+
+    def set_form_table(self, value: str):
+        self._set_config_field("form_table", value)
+
     def _record_uploaded_file(self, file_id: int, original_name: str) -> None:
         """Store the uploaded file on the form, and invalidate the verdict.
 
@@ -1114,6 +1141,9 @@ class ConnectionState(BaseState):
             base_id=self.form_base_id,
             bootstrap_servers=self.form_bootstrap_servers,
             topics=self.form_topics,
+            instance=self.form_instance,
+            username=self.form_username,
+            table=self.form_table,
         )
 
     def _build_config(self) -> dict:
@@ -1386,6 +1416,16 @@ class ConnectionState(BaseState):
             if self.form_schema_registry_password:
                 config["schema_registry_password"] = self.form_schema_registry_password
 
+        elif t == "servicenow":
+            if self.form_instance:
+                config["instance"] = self.form_instance
+            if self.form_username:
+                config["username"] = self.form_username
+            if self.form_password:
+                config["password"] = self.form_password
+            if self.form_table:
+                config["table"] = self.form_table
+
         elif t == "pipedrive":
             if self.form_api_key:
                 config["api_key"] = self.form_api_key
@@ -1524,6 +1564,9 @@ class ConnectionState(BaseState):
         self.form_schema_registry_url = ""
         self.form_schema_registry_username = ""
         self.form_schema_registry_password = ""
+        self.form_instance = ""
+        self.form_username = ""
+        self.form_table = ""
         self.error_message = ""
         # Assigned directly rather than via `_clear_test_verdict`: this function
         # already cleared both halves correctly, and it is borrowed by a
@@ -1603,6 +1646,9 @@ class ConnectionState(BaseState):
         self.form_schema_registry_url = ""
         self.form_schema_registry_username = ""
         self.form_schema_registry_password = ""
+        self.form_instance = ""
+        self.form_username = ""
+        self.form_table = ""
 
         if conn_type in _DB_TYPES:
             self.form_host = config.get("host", "")
@@ -1727,6 +1773,11 @@ class ConnectionState(BaseState):
             self.form_schema_registry_url = config.get("schema_registry_url", "")
             self.form_schema_registry_username = config.get("schema_registry_username", "")
             self.form_schema_registry_password = config.get("schema_registry_password", "")
+        elif conn_type == "servicenow":
+            self.form_instance = config.get("instance", "")
+            self.form_username = config.get("username", "")
+            self.form_password = config.get("password", "")
+            self.form_table = config.get("table", "")
         elif conn_type == "pipedrive":
             self.form_api_key = config.get("api_key", "")
         elif conn_type == "asana":

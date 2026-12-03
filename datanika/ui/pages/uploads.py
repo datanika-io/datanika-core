@@ -307,6 +307,65 @@ def upload_form() -> rx.Component:
                         ),
                         rx.fragment(),
                     ),
+                    # Merge strategy (core#1728). Same SQL block as write disposition,
+                    # and only once the user has chosen merge. SaaS, file and Kafka
+                    # forms never render this block.
+                    rx.cond(
+                        UploadState.form_write_disposition == "merge",
+                        rx.vstack(
+                            rx.hstack(
+                                rx.text(_t["uploads.merge_strategy"], size="2", weight="bold"),
+                                info_tooltip("tooltip.merge_strategy"),
+                                align="center",
+                                spacing="1",
+                            ),
+                            rx.select(
+                                ["delete-insert", "scd2", "upsert", "insert-only"],
+                                value=UploadState.form_merge_strategy,
+                                on_change=UploadState.set_form_merge_strategy,
+                                width="100%",
+                                custom_attrs={"aria-label": _t["uploads.merge_strategy"]},
+                            ),
+                            rx.match(
+                                UploadState.form_merge_strategy,
+                                (
+                                    "delete-insert",
+                                    rx.text(
+                                        _t["tooltip.merge_strategy_delete_insert"],
+                                        size="1",
+                                        color="var(--gray-11)",
+                                    ),
+                                ),
+                                (
+                                    "scd2",
+                                    rx.text(
+                                        _t["tooltip.merge_strategy_scd2"],
+                                        size="1",
+                                        color="var(--gray-11)",
+                                    ),
+                                ),
+                                (
+                                    "upsert",
+                                    rx.text(
+                                        _t["tooltip.merge_strategy_upsert"],
+                                        size="1",
+                                        color="var(--gray-11)",
+                                    ),
+                                ),
+                                (
+                                    "insert-only",
+                                    rx.text(
+                                        _t["tooltip.merge_strategy_insert_only"],
+                                        size="1",
+                                        color="var(--gray-11)",
+                                    ),
+                                ),
+                                rx.fragment(),
+                            ),
+                            spacing="2",
+                            width="100%",
+                        ),
+                    ),
                     # Primary key (merge + single_table only)
                     rx.cond(
                         (UploadState.form_write_disposition == "merge")

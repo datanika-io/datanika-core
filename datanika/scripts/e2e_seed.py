@@ -49,6 +49,7 @@ from datanika.models.catalog_entry import CatalogEntry
 from datanika.models.connection import Connection, ConnectionType
 from datanika.models.dependency import Dependency, NodeType
 from datanika.models.invitation import Invitation
+from datanika.models.lineage import LineageEdge, LineageNode
 from datanika.models.mcp_oauth import OAuthGrant, OAuthToken
 from datanika.models.notification import Notification
 from datanika.models.notification_channel import NotificationChannel
@@ -313,6 +314,8 @@ def _tear_down_fixture(session: Session) -> None:
         session.execute(ApiKey.__table__.delete().where(ApiKey.org_id.in_(org_ids)))
         session.execute(Connection.__table__.delete().where(Connection.org_id.in_(org_ids)))
         session.execute(Membership.__table__.delete().where(Membership.org_id.in_(org_ids)))
+        session.execute(LineageEdge.__table__.delete().where(LineageEdge.org_id.in_(org_ids)))
+        session.execute(LineageNode.__table__.delete().where(LineageNode.org_id.in_(org_ids)))
         _delete_cloud_org_rows(session, org_ids)
         session.execute(Organization.__table__.delete().where(Organization.id.in_(org_ids)))
 

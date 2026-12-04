@@ -10,7 +10,7 @@ from datanika.errors import UserFacingError
 from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection
 from datanika.models.dependency import NodeType
-from datanika.models.pipeline import Pipeline, PipelineStatus
+from datanika.models.pipeline import DbtCommand, Pipeline, PipelineStatus
 from datanika.models.transformation import Transformation
 from datanika.models.user import Organization
 from datanika.services.catalog_service import CatalogService
@@ -310,6 +310,10 @@ def run_pipeline(
         )
 
         if result["success"]:
+            if pipeline.command in (DbtCommand.RUN, DbtCommand.COMPILE, DbtCommand.BUILD):
+                from datanika.services.lineage_service import remember_project_manifest
+
+                remember_project_manifest(session, org_id)
             execution_service.complete_run(
                 session,
                 org_id,

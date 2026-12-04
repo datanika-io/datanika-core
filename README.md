@@ -36,8 +36,8 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 ### Docker (recommended)
 
 ```bash
-git clone https://github.com/datanika-io/datanika-core.git
-cd datanika-core
+git clone https://github.com/datanika-io/datanika-core.git datanika
+cd datanika
 cp .env.example .env
 # Edit .env with your settings
 docker compose up -d
@@ -66,7 +66,7 @@ public API contract.
 deployed to our hosted app and moves several times a day.
 
 ```bash
-git checkout v0.1.0            # source
+git checkout v0.3.1            # source
 docker compose up -d --build   # build the image from that source
 ```
 
@@ -96,8 +96,7 @@ docker compose up -d --build   # build the image from that source
 > Leave `DATANIKA_EDITION` unset — its default is `core`. Setting it to `cloud` on this
 > image fails immediately and loudly (`ModuleNotFoundError: No module named
 > 'datanika_cloud'`), which is deliberate: the alternative is a service that looks
-> healthy and enforces nothing. Publishing this under a public GHCR package is tracked
-> in [#1014](https://github.com/datanika-io/datanika-core/issues/1014).
+> healthy and enforces nothing.
 
 Every version's notes are on the [Releases page](https://github.com/datanika-io/datanika-core/releases).
 Security advisories cite the first patched release (e.g. `Patched: v0.1.0`), so a pinned
@@ -152,7 +151,7 @@ this footnote's date looks old, check the source rather than trusting the number
 - [x] In-app notification center with Slack, Telegram, Email, Webhook channels
 - [x] SSO (SAML/OIDC) for Enterprise
 - [x] Usage-based billing (cloud plugin)
-- [x] 2,300+ tests across unit, security, and E2E (SQLite in-memory for speed)
+- [x] 7,174 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed)
 - [x] Kubernetes Helm chart — in-tree at [`deploy/helm/datanika/`](deploy/helm/datanika/); installs the same image as the Compose path. Bundled Postgres/Redis are single-replica and not production-grade — point it at managed databases (see the chart README)
 - [ ] Data lineage visualization
 

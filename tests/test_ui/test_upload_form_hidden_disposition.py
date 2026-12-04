@@ -88,6 +88,47 @@ def test_a_hidden_merge_is_not_stored_either():
     assert "primary_key" not in config
 
 
+def test_a_sql_merge_stores_a_chosen_strategy():
+    """The strategy select renders beside write disposition, so the choice is stored."""
+    config = _UploadForm(
+        "postgres",
+        form_mode="single_table",
+        form_write_disposition="merge",
+        form_primary_key="id",
+        form_merge_strategy="upsert",
+        form_table="items",
+    )._build_config()
+
+    assert config["write_disposition"] == "merge"
+    assert config["merge_strategy"] == "upsert"
+
+
+def test_delete_insert_is_omitted_so_the_load_stays_the_default():
+    config = _UploadForm(
+        "postgres",
+        form_mode="single_table",
+        form_write_disposition="merge",
+        form_primary_key="id",
+        form_merge_strategy="delete-insert",
+    )._build_config()
+
+    assert config["write_disposition"] == "merge"
+    assert "merge_strategy" not in config
+
+
+def test_a_non_sql_source_stores_no_merge_strategy():
+    config = _UploadForm(
+        "kafka",
+        form_mode="single_table",
+        form_write_disposition="merge",
+        form_merge_strategy="scd2",
+        form_primary_key="id",
+    )._build_config()
+
+    assert "merge_strategy" not in config
+    assert "write_disposition" not in config
+
+
 def test_control_a_sql_source_stores_the_visible_choice():
     """The control renders for SQL sources, so what it holds is a choice and is stored."""
     assert _UploadForm("postgres")._build_config()["write_disposition"] == "append"

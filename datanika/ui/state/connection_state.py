@@ -61,6 +61,8 @@ _VERDICT_KEYS = {
     "not_tested_google_analytics": "connections.test_not_tested_google_analytics",
     "not_tested_google_ads": "connections.test_not_tested_google_ads",
     "not_tested_kafka": "connections.test_not_tested_kafka",
+    "not_tested_servicenow": "connections.test_not_tested_servicenow",
+    "not_tested_sharepoint": "connections.test_not_tested_sharepoint",
 }
 
 #: Refusal `reason` → i18n key. Same split and the same two reasons as
@@ -115,6 +117,8 @@ NON_SQL_SOURCE_TYPES = (
         "mongodb",
         "rest_api",
         "kafka",
+        "servicenow",
+        "sharepoint",
         # Resources come from the uploaded spec, not from a SQL schema.
         "openapi",
     }
@@ -361,6 +365,19 @@ _REQUIRED_FORM_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("api_key", "API Key"),
     ),
     "kafka": (("bootstrap_servers", "Bootstrap Servers"), ("topics", "Topics")),
+    "servicenow": (
+        ("instance", "Instance"),
+        ("username", "Username"),
+        ("password", "Password"),
+        ("table", "Table"),
+    ),
+    "sharepoint": (
+        ("tenant_id", "Directory ID"),
+        ("client_id", "Application ID"),
+        ("client_secret", "Client secret"),
+        ("site_id", "Site ID"),
+        ("mode", "Mode"),
+    ),
     "notion": (("api_key", "API Key"),),
     "pipedrive": (("api_key", "API Key"),),
     "salesforce": (("api_key", "Access Token"), ("instance_url", "Instance URL")),
@@ -427,6 +444,12 @@ def _validate_connection_form(
     base_id: str = "",
     bootstrap_servers: str = "",
     topics: str = "",
+    instance: str = "",
+    username: str = "",
+    table: str = "",
+    tenant_id: str = "",
+    site_id: str = "",
+    mode: str = "",
 ) -> str:
     """Return an error message if required fields are missing, or '' if valid."""
     if not name.strip():
@@ -520,6 +543,13 @@ def _validate_connection_form(
             "base_id": base_id,
             "bootstrap_servers": bootstrap_servers,
             "topics": topics,
+            "instance": instance,
+            "username": username,
+            "password": password,
+            "table": table,
+            "tenant_id": tenant_id,
+            "site_id": site_id,
+            "mode": mode,
             "host": host,
             "path": path,
         }
@@ -715,6 +745,21 @@ class ConnectionState(BaseState):
     form_sasl_mechanism: str = ""  # Kafka
     form_sasl_plain_username: str = ""  # Kafka
     form_sasl_plain_password: str = ""  # Kafka
+    # core#1731. Blank means no registry: the loader keeps _kafka_record.
+    form_schema_registry_url: str = ""  # Kafka
+    form_schema_registry_username: str = ""  # Kafka
+    form_schema_registry_password: str = ""  # Kafka
+    form_instance: str = ""  # ServiceNow
+    form_username: str = ""  # ServiceNow
+    form_table: str = ""  # ServiceNow
+    form_tenant_id: str = ""  # SharePoint
+    form_site_id: str = ""  # SharePoint
+    form_mode: str = ""  # SharePoint list or files
+    form_list_title: str = ""  # SharePoint
+    form_library: str = ""  # SharePoint
+    form_folder_path: str = ""  # SharePoint
+    form_file_type: str = ""  # SharePoint
+    form_table_name: str = ""  # SharePoint
 
     # Pipeline template currently driving the form prefill (empty = none).
     # Set when the user clicks a card on /pipelines/templates and arrives
@@ -1012,6 +1057,48 @@ class ConnectionState(BaseState):
     def set_form_sasl_plain_password(self, value: str):
         self._set_config_field("form_sasl_plain_password", value)
 
+    def set_form_schema_registry_url(self, value: str):
+        self._set_config_field("form_schema_registry_url", value)
+
+    def set_form_schema_registry_username(self, value: str):
+        self._set_config_field("form_schema_registry_username", value)
+
+    def set_form_schema_registry_password(self, value: str):
+        self._set_config_field("form_schema_registry_password", value)
+
+    def set_form_instance(self, value: str):
+        self._set_config_field("form_instance", value)
+
+    def set_form_username(self, value: str):
+        self._set_config_field("form_username", value)
+
+    def set_form_table(self, value: str):
+        self._set_config_field("form_table", value)
+
+    def set_form_tenant_id(self, value: str):
+        self._set_config_field("form_tenant_id", value)
+
+    def set_form_site_id(self, value: str):
+        self._set_config_field("form_site_id", value)
+
+    def set_form_mode(self, value: str):
+        self._set_config_field("form_mode", value)
+
+    def set_form_list_title(self, value: str):
+        self._set_config_field("form_list_title", value)
+
+    def set_form_library(self, value: str):
+        self._set_config_field("form_library", value)
+
+    def set_form_folder_path(self, value: str):
+        self._set_config_field("form_folder_path", value)
+
+    def set_form_file_type(self, value: str):
+        self._set_config_field("form_file_type", value)
+
+    def set_form_table_name(self, value: str):
+        self._set_config_field("form_table_name", value)
+
     def _record_uploaded_file(self, file_id: int, original_name: str) -> None:
         """Store the uploaded file on the form, and invalidate the verdict.
 
@@ -1101,6 +1188,12 @@ class ConnectionState(BaseState):
             base_id=self.form_base_id,
             bootstrap_servers=self.form_bootstrap_servers,
             topics=self.form_topics,
+            instance=self.form_instance,
+            username=self.form_username,
+            table=self.form_table,
+            tenant_id=self.form_tenant_id,
+            site_id=self.form_site_id,
+            mode=self.form_mode,
         )
 
     def _build_config(self) -> dict:
@@ -1366,6 +1459,44 @@ class ConnectionState(BaseState):
                 config["sasl_plain_username"] = self.form_sasl_plain_username
             if self.form_sasl_plain_password:
                 config["sasl_plain_password"] = self.form_sasl_plain_password
+            if self.form_schema_registry_url:
+                config["schema_registry_url"] = self.form_schema_registry_url
+            if self.form_schema_registry_username:
+                config["schema_registry_username"] = self.form_schema_registry_username
+            if self.form_schema_registry_password:
+                config["schema_registry_password"] = self.form_schema_registry_password
+
+        elif t == "servicenow":
+            if self.form_instance:
+                config["instance"] = self.form_instance
+            if self.form_username:
+                config["username"] = self.form_username
+            if self.form_password:
+                config["password"] = self.form_password
+            if self.form_table:
+                config["table"] = self.form_table
+
+        elif t == "sharepoint":
+            if self.form_tenant_id:
+                config["tenant_id"] = self.form_tenant_id
+            if self.form_client_id:
+                config["client_id"] = self.form_client_id
+            if self.form_client_secret:
+                config["client_secret"] = self.form_client_secret
+            if self.form_site_id:
+                config["site_id"] = self.form_site_id
+            if self.form_mode:
+                config["mode"] = self.form_mode
+            if self.form_list_title:
+                config["list_title"] = self.form_list_title
+            if self.form_library:
+                config["library"] = self.form_library
+            if self.form_folder_path:
+                config["folder_path"] = self.form_folder_path
+            if self.form_file_type:
+                config["file_type"] = self.form_file_type
+            if self.form_table_name:
+                config["table_name"] = self.form_table_name
 
         elif t == "pipedrive":
             if self.form_api_key:
@@ -1502,6 +1633,20 @@ class ConnectionState(BaseState):
         self.form_sasl_mechanism = ""
         self.form_sasl_plain_username = ""
         self.form_sasl_plain_password = ""
+        self.form_schema_registry_url = ""
+        self.form_schema_registry_username = ""
+        self.form_schema_registry_password = ""
+        self.form_instance = ""
+        self.form_username = ""
+        self.form_table = ""
+        self.form_tenant_id = ""
+        self.form_site_id = ""
+        self.form_mode = ""
+        self.form_list_title = ""
+        self.form_library = ""
+        self.form_folder_path = ""
+        self.form_file_type = ""
+        self.form_table_name = ""
         self.error_message = ""
         # Assigned directly rather than via `_clear_test_verdict`: this function
         # already cleared both halves correctly, and it is borrowed by a
@@ -1578,6 +1723,20 @@ class ConnectionState(BaseState):
         self.form_sasl_mechanism = ""
         self.form_sasl_plain_username = ""
         self.form_sasl_plain_password = ""
+        self.form_schema_registry_url = ""
+        self.form_schema_registry_username = ""
+        self.form_schema_registry_password = ""
+        self.form_instance = ""
+        self.form_username = ""
+        self.form_table = ""
+        self.form_tenant_id = ""
+        self.form_site_id = ""
+        self.form_mode = ""
+        self.form_list_title = ""
+        self.form_library = ""
+        self.form_folder_path = ""
+        self.form_file_type = ""
+        self.form_table_name = ""
 
         if conn_type in _DB_TYPES:
             self.form_host = config.get("host", "")
@@ -1699,6 +1858,25 @@ class ConnectionState(BaseState):
             self.form_sasl_mechanism = config.get("sasl_mechanism", "")
             self.form_sasl_plain_username = config.get("sasl_plain_username", "")
             self.form_sasl_plain_password = config.get("sasl_plain_password", "")
+            self.form_schema_registry_url = config.get("schema_registry_url", "")
+            self.form_schema_registry_username = config.get("schema_registry_username", "")
+            self.form_schema_registry_password = config.get("schema_registry_password", "")
+        elif conn_type == "servicenow":
+            self.form_instance = config.get("instance", "")
+            self.form_username = config.get("username", "")
+            self.form_password = config.get("password", "")
+            self.form_table = config.get("table", "")
+        elif conn_type == "sharepoint":
+            self.form_tenant_id = config.get("tenant_id", "")
+            self.form_client_id = config.get("client_id", "")
+            self.form_client_secret = config.get("client_secret", "")
+            self.form_site_id = config.get("site_id", "")
+            self.form_mode = config.get("mode", "")
+            self.form_list_title = config.get("list_title", "")
+            self.form_library = config.get("library", "")
+            self.form_folder_path = config.get("folder_path", "")
+            self.form_file_type = config.get("file_type", "")
+            self.form_table_name = config.get("table_name", "")
         elif conn_type == "pipedrive":
             self.form_api_key = config.get("api_key", "")
         elif conn_type == "asana":
@@ -1873,8 +2051,9 @@ class ConnectionState(BaseState):
         ``get_connection_config``, which decrypts, and hands the result to
         ``_populate_form_from_config``, which writes it into ``form_password``,
         ``form_aws_secret_access_key``, ``form_service_account_json``,
-        ``form_client_secret``, ``form_refresh_token`` and (core#1054)
-        ``form_sasl_plain_password`` — all public Reflex state vars, all
+        ``form_client_secret``, ``form_refresh_token``, (core#1054)
+        ``form_sasl_plain_password`` and (core#1731)
+        ``form_schema_registry_password`` — all public Reflex state vars, all
         serialized to the caller's browser.
 
         The Edit button is wrapped in ``rx.cond(AuthState.can_edit, ...)``, which

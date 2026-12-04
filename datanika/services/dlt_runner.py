@@ -32,6 +32,8 @@ from datanika.services.local_file_database import (
     sqlite_uri_filename,
 )
 from datanika.services.mongodb_source import DEFAULT_AUTH_SOURCE as _MONGO_DEFAULT_AUTH_SOURCE
+from datanika.services.servicenow_table import build_servicenow_source as _servicenow_source
+from datanika.services.sharepoint import build_sharepoint_source as _sharepoint_source
 from datanika.services.write_disposition import (
     FULL_FETCH_WRITE_DISPOSITION,
     is_explicit_raw_disposition,
@@ -158,6 +160,12 @@ SUPPORTED_SAAS_TYPES = {
 # Kafka is a streaming source with its own builder
 SUPPORTED_KAFKA_TYPES = {"kafka"}
 
+# ServiceNow Table API. Not a SaaS verified source: its own builder pages by sys_id.
+SUPPORTED_SERVICENOW_TYPES = {"servicenow"}
+
+# SharePoint. One type; list delta and library files are modes of its builder.
+SUPPORTED_SHAREPOINT_TYPES = {"sharepoint"}
+
 #: Source types whose upload form does not render the Write Disposition control (core#1336).
 #:
 #: For these a stored ``{"mode": ..., "write_disposition": "append"}`` is the structured form's
@@ -171,6 +179,8 @@ FORM_HIDES_WRITE_DISPOSITION: frozenset[str] = frozenset(
     | SUPPORTED_SHEETS_TYPES
     | SUPPORTED_MONGODB_TYPES
     | SUPPORTED_KAFKA_TYPES
+    | SUPPORTED_SERVICENOW_TYPES
+    | SUPPORTED_SHAREPOINT_TYPES
 )
 
 #: Graph API version for the Facebook Ads fallback. Facebook retires versions on
@@ -334,6 +344,10 @@ INTERNAL_CONFIG_KEYS = {
     "sheet_names",
     "collection_names",
     "merge_config",
+    # core#1728. Read here and turned into dlt's merge disposition. Neither is a
+    # pipeline.run argument: merge_key is a resource hint, and merge_strategy is ours.
+    "merge_strategy",
+    "merge_key",
     "query",
     # --- builder-specific keys -------------------------------------------
     # Anything a builder reads out of `dlt_config` MUST be listed here.
@@ -365,6 +379,21 @@ INTERNAL_CONFIG_KEYS = {
     "sasl_mechanism",
     "sasl_plain_username",
     "sasl_plain_password",
+    # Schema Registry credentials are connection-only for the same reason as the
+    # SASL keys (core#1731): ``kafka_value_decoder`` refuses them in ``dlt_config``.
+    "schema_registry_url",
+    "schema_registry_username",
+    "schema_registry_password",
+    # core#1729. The Table API builder reads this. Forwarding it to pipeline.run
+    # raises TypeError after the source is built.
+    "page_size",
+    # core#1730. The SharePoint builder reads these. `mode` and `table_name` are
+    # already internal. A SQL upload's `mode` is ignored unless it is list or files.
+    "list_title",
+    "folder_path",
+    "file_type",
+    "library",
+    "sheet_name",
     "owner",
     "repo",
     "github_source_type",
@@ -380,6 +409,19 @@ INTERNAL_CONFIG_KEYS = {
     "metrics",
     "end_date",
 }
+
+
+def _merge_disposition(strategy: str | None) -> str | dict:
+    """dlt's write disposition for a SQL merge load.
+
+    Omitted and ``delete-insert`` stay the string ``merge``. The other strategies
+    are the dict form dlt's loader reads. Callers pass this only for SQL sources;
+    Google Ads and Google Analytics keep the string ``merge`` on their own path.
+    """
+    if strategy in (None, "", "delete-insert"):
+        return "merge"
+    return {"disposition": "merge", "strategy": strategy}
+
 
 # Client-side row-filter lambdas — applied AFTER source yield.
 #
@@ -1800,7 +1842,7 @@ KAFKA_PAGE_MESSAGES = 1_000
 KAFKA_PAGE_BYTES = 8 * 1024 * 1024
 
 
-def _kafka_pages(consumer, topics: list[str], group_id: str):
+def _kafka_pages(consumer, topics: list[str], group_id: str, decode=None):
     """Messages from ``consumer`` as rows, in pages, after proving every topic was assigned.
 
     🚨 **The assignment check runs before the first row leaves this generator** (core#1408 AC3).
@@ -1812,6 +1854,8 @@ def _kafka_pages(consumer, topics: list[str], group_id: str):
     With no message at all, the check runs when the iterator ends. Nothing was consumed then
     either.
     """
+    if decode is None:
+        decode = _kafka_record
     checked = False
     page: list[dict] = []
     page_bytes = 0
@@ -1819,7 +1863,7 @@ def _kafka_pages(consumer, topics: list[str], group_id: str):
         if not checked:
             _refuse_unassigned_kafka_topics(topics, consumer.assignment(), group_id)
             checked = True
-        page.append(_kafka_record(message))
+        page.append(decode(message))
         value = message.value
         page_bytes += len(value) if isinstance(value, bytes | bytearray | str) else 0
         if len(page) >= KAFKA_PAGE_MESSAGES or page_bytes >= KAFKA_PAGE_BYTES:
@@ -2184,6 +2228,12 @@ class DltRunnerService:
 
         if connection_type in SUPPORTED_KAFKA_TYPES:
             return self._build_kafka_source(config, dlt_config)
+
+        if connection_type in SUPPORTED_SERVICENOW_TYPES:
+            return self._build_servicenow_source(config, dlt_config)
+
+        if connection_type in SUPPORTED_SHAREPOINT_TYPES:
+            return self._build_sharepoint_source(config, dlt_config)
 
         if connection_type not in self.SUPPORTED_SOURCE_TYPES:
             raise DltRunnerError(f"Unsupported source type: {connection_type}")
@@ -3190,6 +3240,25 @@ class DltRunnerService:
 
         return _google_ads_source()
 
+    def _build_servicenow_source(self, config: dict, dlt_config: dict):
+        return _servicenow_source(
+            config,
+            table=dlt_config.get("table"),
+            page_size=dlt_config.get("page_size", 10_000),
+        )
+
+    def _build_sharepoint_source(self, config: dict, dlt_config: dict):
+        return _sharepoint_source(
+            config,
+            mode=dlt_config.get("mode"),
+            list_title=dlt_config.get("list_title"),
+            folder_path=dlt_config.get("folder_path"),
+            file_type=dlt_config.get("file_type"),
+            table_name=dlt_config.get("table_name"),
+            library=dlt_config.get("library"),
+            sheet_name=dlt_config.get("sheet_name"),
+        )
+
     def _build_kafka_source(self, config: dict, dlt_config: dict):
         """Build a Kafka source that actually consumes (core#551).
 
@@ -3261,6 +3330,11 @@ class DltRunnerService:
         auto_offset_reset = dlt_config.get("start_from", "earliest")
         auto_commit = bool(dlt_config.get("enable_auto_commit", True))
         security = _kafka_security_kwargs(config, dlt_config)
+        # Imported here so this module and kafka_registry do not import each other
+        # at load time. No registry URL returns ``_kafka_record`` unchanged.
+        from datanika.services.kafka_registry import kafka_value_decoder
+
+        decode = kafka_value_decoder(config, dlt_config)
 
         @dlt.resource(name="_kafka_consumer", selected=False)
         def _messages():
@@ -3278,7 +3352,7 @@ class DltRunnerService:
             )
             commit_on_close = True
             try:
-                yield from _kafka_pages(consumer, topics, group_id)
+                yield from _kafka_pages(consumer, topics, group_id, decode)
             except DltRunnerError:
                 # Refused before anything was consumed: commit nothing, so the
                 # next run reads the same messages.
@@ -3464,21 +3538,44 @@ class DltRunnerService:
                 filter_fn = FILTER_OPS[f["op"]](f["column"], f["value"])
                 source.add_filter(filter_fn)
 
-        # Apply per-table merge hints for full_database mode
+        # Apply per-table merge hints for full_database mode.
+        # ``write_disposition`` is read off the run kwargs, not via ``dlt_config.get``:
+        # that key is forwarded to ``pipeline.run`` and must stay out of INTERNAL_CONFIG_KEYS.
         merge_config = dlt_config.get("merge_config")
-        if merge_config and dlt_config.get("mode", "full_database") == "full_database":
-            for resource_name, resource in source.resources.items():
-                if resource_name in merge_config:
-                    pk = merge_config[resource_name]["primary_key"]
-                    resource.apply_hints(write_disposition="merge", primary_key=pk)
-                else:
-                    resource.apply_hints(write_disposition="append")
-
         run_kwargs = {k: v for k, v in dlt_config.items() if k not in INTERNAL_CONFIG_KEYS}
+        chosen_disposition = run_kwargs.get("write_disposition")
         # When merge_config is used, write_disposition/primary_key are applied per-resource
         if merge_config:
             run_kwargs.pop("write_disposition", None)
             run_kwargs.pop("primary_key", None)
+        sql_merge = source_type in self.SUPPORTED_SOURCE_TYPES and chosen_disposition == "merge"
+        merge_disposition = _merge_disposition(dlt_config.get("merge_strategy"))
+        if merge_config and dlt_config.get("mode", "full_database") == "full_database":
+            # A file builder returns one DltResource (core#1738). sql_database returns a source.
+            for resource_name, resource in _resources_of(source):
+                if resource_name in merge_config:
+                    entry = merge_config[resource_name]
+                    hints: dict = {
+                        "write_disposition": merge_disposition if sql_merge else "merge",
+                    }
+                    primary_key = entry.get("primary_key")
+                    if primary_key:
+                        hints["primary_key"] = primary_key
+                    merge_key = entry.get("merge_key")
+                    if merge_key:
+                        hints["merge_key"] = merge_key
+                    resource.apply_hints(**hints)
+                else:
+                    resource.apply_hints(write_disposition="append")
+        elif sql_merge:
+            run_kwargs["write_disposition"] = merge_disposition
+            merge_key = dlt_config.get("merge_key")
+            if merge_key:
+                # single_table builds a resource (`sql_table`). full_database builds a source.
+                resources = getattr(source, "resources", None)
+                targets = resources.values() if resources is not None else (source,)
+                for resource in targets:
+                    resource.apply_hints(merge_key=merge_key)
         # core#1336. Until the form stopped storing it, every structured upload saved the SQL
         # block's hidden default, `append`, including sources that never render that block. Passed
         # at run level it overrode every resource, so each re-run landed every record again. For

@@ -46,6 +46,8 @@ class ConnectionType(enum.StrEnum):
     ASANA = "asana"
     KAFKA = "kafka"
     OPENAPI = "openapi"
+    SERVICENOW = "servicenow"
+    SHAREPOINT = "sharepoint"
 
 
 class ConnectionDirection(enum.StrEnum):

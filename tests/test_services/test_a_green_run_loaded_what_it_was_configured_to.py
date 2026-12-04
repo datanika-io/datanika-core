@@ -569,6 +569,102 @@ def _arm_kafka_two_topics_both_waiting(env: Env) -> Case:
     return Case("kafka", source, form_config("kafka"), truth)
 
 
+def _arm_servicenow_one_table_two_pages(env: Env) -> Case:
+    """core#1729: recorded Table API pages. One table, read in more than one request."""
+    rows = [
+        {"id": 1, "sys_id": "aaa", "number": "INC0001", "sys_updated_on": "2024-06-01 00:00:00"},
+        {"id": 2, "sys_id": "bbb", "number": "INC0002", "sys_updated_on": "2024-06-01 01:00:00"},
+    ]
+    pending = [
+        {"result": [rows[0]]},
+        {"result": [rows[1]]},
+        {"result": []},
+        {"result": []},
+    ]
+    seen: list[tuple[str, str]] = []
+
+    def fake(url: str, params: dict, auth: tuple) -> dict:
+        table = url.rstrip("/").rsplit("/", 1)[-1]
+        seen.append((table, str(params.get("sysparm_query", ""))))
+        if not pending:
+            raise HarnessError(f"ServiceNow arm got an unexpected request: {url}")
+        return pending.pop(0)
+
+    env.monkeypatch.setattr("datanika.services.servicenow_table.http_get", fake)
+
+    def after() -> None:
+        incident = [query for table, query in seen if table == "incident"]
+        if len(incident) < 2 or "sys_id>aaa" not in incident[1]:
+            raise HarnessError(f"the table was not read across pages: {incident}")
+        if not any(table == "sys_audit_delete" for table, _query in seen):
+            raise HarnessError(f"the delete audit was not read: {seen}")
+        if pending:
+            raise HarnessError(f"recorded responses left unread: {len(pending)}")
+
+    return Case(
+        "servicenow",
+        {
+            "instance": "dev12345",
+            "username": "loader",
+            "password": "sn-secret-marker",
+            "table": "incident",
+        },
+        {"table": "incident", "page_size": 1},
+        {"incident": frozenset({1, 2})},
+        after,
+        spread=2,
+    )
+
+
+def _arm_sharepoint_list_two_pages(env: Env) -> Case:
+    """core#1730: recorded Graph delta pages. One list, read in more than one request."""
+    nxt = "https://graph.microsoft.com/v1.0/sites/site/lists/Tasks/items/delta?skiptoken=p2"
+    delta = "https://graph.microsoft.com/v1.0/sites/site/lists/Tasks/items/delta?token=stored"
+    pending = [
+        {
+            "value": [{"id": "1", "fields": {"Title": "Alpha", "id": "from-fields"}}],
+            "@odata.nextLink": nxt,
+        },
+        {"value": [{"id": "2", "fields": {"Title": "Beta"}}], "@odata.deltaLink": delta},
+    ]
+    seen: list[str] = []
+
+    def fake(method: str, url: str, *, headers=None, form=None) -> tuple[int, bytes]:
+        seen.append(url)
+        if "oauth2/v2.0/token" in url:
+            return 200, b'{"access_token":"token-1"}'
+        if not pending:
+            raise HarnessError(f"SharePoint arm got an unexpected request: {url}")
+        body = pending.pop(0)
+        if url not in {nxt, delta} and "/items/delta" not in url:
+            raise HarnessError(f"SharePoint arm got an unexpected request: {url}")
+        return 200, json.dumps(body).encode()
+
+    env.monkeypatch.setattr("datanika.services.sharepoint.http_call", fake)
+
+    def after() -> None:
+        if nxt not in seen:
+            raise HarnessError(f"the list was not read across pages: {seen}")
+        if pending:
+            raise HarnessError(f"recorded responses left unread: {len(pending)}")
+
+    return Case(
+        "sharepoint",
+        {
+            "tenant_id": "tenant-1",
+            "client_id": "client-1",
+            "client_secret": "sp-secret-marker",
+            "site_id": "contoso.sharepoint.com,aaa,bbb",
+            "mode": "list",
+            "list_title": "Tasks",
+        },
+        {"mode": "list", "list_title": "Tasks"},
+        {"tasks": frozenset({"1", "2"})},
+        after,
+        spread=2,
+    )
+
+
 ARMS: tuple[Arm, ...] = (
     Arm(
         "sqlite-selected-tables-in-chunks",
@@ -626,6 +722,20 @@ ARMS: tuple[Arm, ...] = (
         True,
         _arm_kafka_two_topics_both_waiting,
         needs=("kafka",),
+    ),
+    Arm(
+        "servicenow-one-table-two-pages",
+        "servicenow",
+        "table",
+        True,
+        _arm_servicenow_one_table_two_pages,
+    ),
+    Arm(
+        "sharepoint-list-two-pages",
+        "sharepoint",
+        "list_title",
+        True,
+        _arm_sharepoint_list_two_pages,
     ),
 )
 

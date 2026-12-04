@@ -476,10 +476,44 @@ CONFIG_SCHEMAS: dict[str, dict] = {
             "sasl_mechanism": _str("PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512 (default PLAIN)"),
             "sasl_plain_username": _str("SASL username"),
             "sasl_plain_password": _str("SASL password", sensitive=True),
+            # Optional. Absent on a connection that has no registry, so the
+            # published page's three-against-seven field count stays the seven
+            # fields above. core#1731. The page itself is a landing change.
+            "schema_registry_url": _str("Schema Registry URL"),
+            "schema_registry_username": _str("Schema Registry username"),
+            "schema_registry_password": _str("Schema Registry password", sensitive=True),
         },
         # core#1607. A blank `group_id` uses `datanika-consumer`. The property
         # stays; the form does not refuse a blank.
         required=["bootstrap_servers", "topics"],
+    ),
+    # core#1729. Basic auth against the Table API. The table lives on the
+    # connection so one connection loads one table; an upload may override it.
+    "servicenow": _schema(
+        {
+            "instance": _str("Instance host or subdomain"),
+            "username": _str("Table API username"),
+            "password": _str("Table API password", sensitive=True),
+            "table": _str("Table name"),
+        },
+        required=["instance", "username", "password", "table"],
+    ),
+    # core#1730. One type. `mode` is list or files. List sync needs `list_title`;
+    # file sync needs `file_type` and `table_name`. The builder refuses a blank.
+    "sharepoint": _schema(
+        {
+            "tenant_id": _str("Directory (tenant) ID"),
+            "client_id": _str("Application (client) ID"),
+            "client_secret": _str("Client secret", sensitive=True),
+            "site_id": _str("SharePoint site ID"),
+            "mode": _str("list or files"),
+            "list_title": _str("List title, when mode is list"),
+            "library": _str("Document library name. Blank uses the site's default library"),
+            "folder_path": _str("Folder path inside the library. Blank is the library root"),
+            "file_type": _str("csv, jsonl, parquet, or excel, when mode is files"),
+            "table_name": _str("Destination table name, when mode is files"),
+        },
+        required=["tenant_id", "client_id", "client_secret", "site_id", "mode"],
     ),
 }
 

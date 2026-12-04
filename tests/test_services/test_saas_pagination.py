@@ -338,9 +338,10 @@ class TestEverySaasConnectorHasAPaginatorDecision:
         🚨 This test was originally written against
         ``dlt.sources.rest_api.config_setup.create_paginator`` and **passed on a
         table production rejects.** The two dlt entry points disagree: the
-        factory builds a paginator carrying ``has_more_path``, and
-        ``rest_api_source``'s config schema refuses the same dict because
-        ``JSONResponseCursorPaginatorConfig`` declares no such field. Every
+        factory builds a paginator carrying ``has_more_path``, and on the dlt that
+        this was written against ``rest_api_source``'s config schema refused the
+        same dict because ``JSONResponseCursorPaginatorConfig`` declared no such
+        field. dlt 1.33 declares it. Every
         Stripe upload would have died on a ``DictValidationException`` — the fix
         for a silent truncation turned into a loud outage — with a green suite.
 
@@ -364,8 +365,9 @@ class TestEverySaasConnectorHasAPaginatorDecision:
     def test_that_check_can_actually_reject(self):
         """Negative control for the test above.
 
-        A validation helper that accepts everything passes every table. This is
-        the config that shipped in the first draft — it must be refused.
+        A validation helper that accepts everything passes every table. The first
+        draft carried ``has_more_path``, which dlt 1.33 now declares, so that dict
+        is no longer a refusal. An undeclared field still has to be refused.
         """
         from dlt.common.exceptions import DictValidationException
         from dlt.sources.rest_api import rest_api_source
@@ -379,7 +381,10 @@ class TestEverySaasConnectorHasAPaginatorDecision:
                             "type": "cursor",
                             "cursor_path": "data.[-1].id",
                             "cursor_param": "starting_after",
-                            "has_more_path": "has_more",
+                            # dlt 1.33 declares ``has_more_path`` on the cursor config, so the
+                            # first-draft dict is now valid. An undeclared field is what the
+                            # schema still refuses.
+                            "not_a_paginator_field": "x",
                         },
                     },
                     "resources": [{"name": "probe", "endpoint": {"path": "probe"}}],

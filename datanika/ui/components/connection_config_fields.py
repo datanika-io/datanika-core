@@ -1098,6 +1098,36 @@ def kafka_fields() -> rx.Component:
             value=ConnectionState.form_sasl_plain_password,
             on_change=ConnectionState.set_form_sasl_plain_password,
         ),
+        # Optional, and blank on a connection that has no registry. The published
+        # page still counts the seven fields above; these three are separate.
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_url"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-url",
+        ),
+        config_input(
+            "schema_registry_url",
+            value=ConnectionState.form_schema_registry_url,
+            on_change=ConnectionState.set_form_schema_registry_url,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_username"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-username",
+        ),
+        config_input(
+            "schema_registry_username",
+            value=ConnectionState.form_schema_registry_username,
+            on_change=ConnectionState.set_form_schema_registry_username,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.schema_registry_password"], size="2", weight="bold"),
+            html_for="cfg-schema-registry-password",
+        ),
+        config_input(
+            "schema_registry_password",
+            secret=True,
+            value=ConnectionState.form_schema_registry_password,
+            on_change=ConnectionState.set_form_schema_registry_password,
+        ),
         spacing="2",
         width="100%",
     )
@@ -1312,6 +1342,171 @@ def openapi_fields() -> rx.Component:
     )
 
 
+def servicenow_fields() -> rx.Component:
+    """Fields for a ServiceNow source."""
+    return rx.vstack(
+        rx.el.label(
+            rx.text(_t["connections.servicenow_instance"], " *", size="2", weight="bold"),
+            html_for="cfg-instance",
+        ),
+        config_input(
+            "instance",
+            placeholder="dev12345",
+            value=ConnectionState.form_instance,
+            on_change=ConnectionState.set_form_instance,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_username"], " *", size="2", weight="bold"),
+            html_for="cfg-username",
+        ),
+        config_input(
+            "username",
+            placeholder="loader",
+            value=ConnectionState.form_username,
+            on_change=ConnectionState.set_form_username,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_password"], " *", size="2", weight="bold"),
+            html_for="cfg-password",
+        ),
+        config_input(
+            "password",
+            secret=True,
+            value=ConnectionState.form_password,
+            on_change=ConnectionState.set_form_password,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.servicenow_table"], " *", size="2", weight="bold"),
+            html_for="cfg-table",
+        ),
+        config_input(
+            "table",
+            placeholder="incident",
+            value=ConnectionState.form_table,
+            on_change=ConnectionState.set_form_table,
+            required=True,
+        ),
+        spacing="2",
+        width="100%",
+    )
+
+
+def sharepoint_fields() -> rx.Component:
+    """Fields for a SharePoint source. List sync and file sync are modes."""
+    return rx.vstack(
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_tenant_id"], " *", size="2", weight="bold"),
+            html_for="cfg-tenant-id",
+        ),
+        config_input(
+            "tenant_id",
+            placeholder="directory-id",
+            value=ConnectionState.form_tenant_id,
+            on_change=ConnectionState.set_form_tenant_id,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_client_id"], " *", size="2", weight="bold"),
+            html_for="cfg-client-id",
+        ),
+        config_input(
+            "client_id",
+            placeholder="application-id",
+            value=ConnectionState.form_client_id,
+            on_change=ConnectionState.set_form_client_id,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_client_secret"], " *", size="2", weight="bold"),
+            html_for="cfg-client-secret",
+        ),
+        config_input(
+            "client_secret",
+            secret=True,
+            value=ConnectionState.form_client_secret,
+            on_change=ConnectionState.set_form_client_secret,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_site_id"], " *", size="2", weight="bold"),
+            html_for="cfg-site-id",
+        ),
+        config_input(
+            "site_id",
+            placeholder="host,site-collection-id,web-id",
+            value=ConnectionState.form_site_id,
+            on_change=ConnectionState.set_form_site_id,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_mode"], " *", size="2", weight="bold"),
+            html_for="cfg-mode",
+        ),
+        config_input(
+            "mode",
+            placeholder="list",
+            value=ConnectionState.form_mode,
+            on_change=ConnectionState.set_form_mode,
+            required=True,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_list_title"], size="2", weight="bold"),
+            html_for="cfg-list-title",
+        ),
+        config_input(
+            "list_title",
+            placeholder="Tasks",
+            value=ConnectionState.form_list_title,
+            on_change=ConnectionState.set_form_list_title,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_library"], size="2", weight="bold"),
+            html_for="cfg-library",
+        ),
+        config_input(
+            "library",
+            placeholder="Documents",
+            value=ConnectionState.form_library,
+            on_change=ConnectionState.set_form_library,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_folder_path"], size="2", weight="bold"),
+            html_for="cfg-folder-path",
+        ),
+        config_input(
+            "folder_path",
+            placeholder="reports",
+            value=ConnectionState.form_folder_path,
+            on_change=ConnectionState.set_form_folder_path,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_file_type"], size="2", weight="bold"),
+            html_for="cfg-file-type",
+        ),
+        config_input(
+            "file_type",
+            placeholder="csv",
+            value=ConnectionState.form_file_type,
+            on_change=ConnectionState.set_form_file_type,
+        ),
+        rx.el.label(
+            rx.text(_t["connections.sharepoint_table_name"], size="2", weight="bold"),
+            html_for="cfg-table-name",
+        ),
+        config_input(
+            "table_name",
+            placeholder="rows",
+            value=ConnectionState.form_table_name,
+            on_change=ConnectionState.set_form_table_name,
+        ),
+        spacing="2",
+        width="100%",
+    )
+
+
 def type_fields() -> rx.Component:
     """Render the appropriate config fields based on selected connection type."""
     return rx.fragment(
@@ -1366,4 +1561,6 @@ def type_fields() -> rx.Component:
             saas_api_key_fields(),
         ),
         rx.cond(ConnectionState.form_type == "kafka", kafka_fields()),
+        rx.cond(ConnectionState.form_type == "servicenow", servicenow_fields()),
+        rx.cond(ConnectionState.form_type == "sharepoint", sharepoint_fields()),
     )

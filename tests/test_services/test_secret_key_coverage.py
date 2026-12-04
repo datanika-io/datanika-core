@@ -160,6 +160,7 @@ _CREDENTIAL_FORM_FIELDS = frozenset(
         "password",
         "refresh_token",
         "sasl_plain_password",
+        "schema_registry_password",
         "token",
     }
 )

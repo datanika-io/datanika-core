@@ -269,3 +269,85 @@ def test_this_guard_does_not_pin_the_competitor_numbers() -> None:
         "That makes the suite fail when someone corrects the number — the exact "
         "defect this section exists to avoid. Guard the citation, never the value."
     )
+
+
+def test_quick_start_checkout_is_named_datanika(readme: str) -> None:
+    """The first commands a reader runs have to satisfy the Dockerfile COPY.
+
+    ``docker-compose.yml`` sets ``context: ..`` and ``dockerfile: datanika/Dockerfile``.
+    The Dockerfile ``COPY datanika/pyproject.toml``. A clone left at the repo's
+    default directory name, ``datanika-core``, makes that COPY look for a
+    directory that is not there. The Quick Start clones into ``datanika``.
+    """
+    start = readme.index("## Quick Start")
+    end = readme.index("## Releases")
+    block = readme[start:end]
+    assert "git clone https://github.com/datanika-io/datanika-core.git datanika" in block
+    assert "cd datanika-core" not in block
+    assert "\ncd datanika\n" in block
+
+
+# Newest app tag on 2026-12-04. ``mcp-v*`` tags are the PyPI package, not this
+# checkout. The advisory sentence below is allowed to keep citing ``v0.1.0``.
+_WORKED_PIN = "v0.3.1"
+
+
+def test_worked_pin_is_an_app_tag_not_the_first_release(readme: str) -> None:
+    """The pin example checks out an app ``v*`` tag, not ``v0.1.0``.
+
+    ``Patched: v0.1.0`` stays: that sentence shows how an advisory cites a tag.
+    It is not the command a self-hoster runs.
+    """
+    releases = readme.split("## Releases", 1)[1].split("## Why", 1)[0]
+    fenced = re.findall(r"```bash\n(.*?)```", releases, re.S)
+    assert fenced, "releases section lost its bash example"
+    pin = fenced[0]
+    assert f"git checkout {_WORKED_PIN}" in pin
+    assert "git checkout v0.1.0" not in pin
+    assert "mcp-v" not in pin
+    assert "Patched: v0.1.0" in releases
+
+
+def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> None:
+    """The image stays private. A public GHCR package is not open work.
+
+    The warning that ``docker pull`` is denied has to stay. The sentence that
+    pointed at issue 1014 as if publication were still in progress does not:
+    that issue closed because publishing the package is the wrong fix.
+    """
+    assert "There is no publicly pullable image yet" in readme
+    assert "**private**" in readme
+    assert "Pin the source tag and build" in readme
+    assert "Publishing this under a public GHCR package is tracked" not in readme
+
+
+def _counted_def_tests() -> int:
+    """Lines containing ``def test_`` under ``tests/`` and ``datanika-mcp/``.
+
+    Same population as ``git grep -e 'def test_' -- tests datanika-mcp``:
+    one count per matching line, ``*.py`` only (that is the whole population).
+    """
+    root = README.parent
+    counted = 0
+    for base in (root / "tests", root / "datanika-mcp"):
+        for path in base.rglob("*.py"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if "def test_" in line:
+                    counted += 1
+    return counted
+
+
+def test_roadmap_states_the_counted_tests(readme: str) -> None:
+    """The roadmap states the ``def test_`` count, not a stale round number.
+
+    The count is derived from the tree, so adding a test fails this until the
+    README moves with it. ``2,300+`` is not that count.
+    """
+    counted = _counted_def_tests()
+    match = re.search(
+        r"(\d[\d,]*) `def test_` lines under `tests/` and `datanika-mcp/`",
+        readme,
+    )
+    assert match is not None, f"roadmap does not state the def test_ count; counted {counted}"
+    claimed = int(match.group(1).replace(",", ""))
+    assert claimed == counted, f"README says {claimed}, count is {counted}"

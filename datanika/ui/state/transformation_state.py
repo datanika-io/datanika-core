@@ -432,6 +432,10 @@ class TransformationState(BaseState):
             incremental_config=self._build_incremental_config(),
         )
         result = dbt_svc.compile_model(self._form_org_id, self.form_name)
+        if isinstance(result, dict) and result.get("success") is True:
+            from datanika.services.lineage_service import remember_project_manifest
+
+            remember_project_manifest(session, self._form_org_id)
         return dbt_svc, conn, config, result
 
     async def preview_compiled_sql_from_form(self):
@@ -588,6 +592,9 @@ class TransformationState(BaseState):
                     logs = result["logs"] or "Compilation produced no output"
                     self.preview_result_message = f"Compile failed: {logs}"
                     return
+                from datanika.services.lineage_service import remember_project_manifest
+
+                remember_project_manifest(session, org_id)
                 query = result["compiled_sql"].strip().rstrip(";")
 
                 # Add LIMIT 5 if absent
@@ -670,6 +677,9 @@ class TransformationState(BaseState):
 
                 result = dbt_svc.compile_model(org_id, t.name)
                 if result["success"] and result["compiled_sql"]:
+                    from datanika.services.lineage_service import remember_project_manifest
+
+                    remember_project_manifest(session, org_id)
                     self.preview_sql = result["compiled_sql"]
                 else:
                     logs = result["logs"] or "No logs available"

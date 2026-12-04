@@ -13,6 +13,7 @@ from datanika.ui.pages.connections import connections_page
 from datanika.ui.pages.dag import dag_page
 from datanika.ui.pages.dashboard import dashboard_page
 from datanika.ui.pages.forgot_password import forgot_password_page
+from datanika.ui.pages.lineage import lineage_page
 from datanika.ui.pages.login import login_page
 from datanika.ui.pages.model_detail import model_detail_page
 from datanika.ui.pages.models import models_page
@@ -36,6 +37,7 @@ from datanika.ui.state.dag_state import DagState
 from datanika.ui.state.dashboard_state import DashboardState
 from datanika.ui.state.email_change_state import EmailChangeState
 from datanika.ui.state.i18n_state import I18nState
+from datanika.ui.state.lineage_state import LineageState
 from datanika.ui.state.mcp_consent_state import McpConsentState
 from datanika.ui.state.model_detail_state import ModelDetailState
 from datanika.ui.state.model_state import ModelState
@@ -239,6 +241,12 @@ app.add_page(
     route="/dag",
     title="Dependencies | Datanika",
     on_load=[AuthState.check_auth, DagState.load_dependencies],
+)
+app.add_page(
+    lineage_page,
+    route="/lineage",
+    title="Lineage | Datanika",
+    on_load=[AuthState.check_auth, LineageState.load_lineage],
 )
 app.add_page(
     models_page,

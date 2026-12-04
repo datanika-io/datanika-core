@@ -356,6 +356,12 @@ Uses `dbtRunner().invoke()` with dynamic args (selector expressions, full-refres
 
 > ⚠️ **`adapter_response` is a `dict`, not an object** — measured against real dbt 1.11.14, which returns e.g. `{'_message': 'OK'}`. `_sum_rows_affected` handles both forms; `run_snapshot` handles only the object form and therefore always reports `rows_affected: 0`. Every consumer of the dbt result reads it through `getattr(..., default)`, so a renamed field degrades **silently** rather than raising — including `billable_nodes`, the usage-metering counter. `tests/test_services/test_dbt_result_contract.py` pins that contract against a real `dbt run`; the 19 `MagicMock` doubles in `test_dbt_project.py` cannot.
 
+### Stored lineage
+
+A successful `run`, `compile`, or `build` stores that organization's manifest before a later cleanup removes `target/`. The whole manifest is stored, including a selector run. A failed command does not replace the stored rows. A missing manifest file, or a manifest without `parent_map`, leaves the stored rows in place. `test`, `seed`, and `snapshot` do not write the graph.
+
+`/lineage` reads the stored rows. It draws each load the organization already stored, with the relation the catalog already recorded for that upload, and then the models that depend on it. Materialization is kept, including ephemeral. Manifest sources stay stored so a load relation can be matched to a model. The page does not call the compiler while it renders, and it does not open a warehouse connection. `/dag` remains the saved dependency list.
+
 [core#825]: https://github.com/datanika-io/datanika-core/issues/825
 [core#845]: https://github.com/datanika-io/datanika-core/issues/845
 [core#862]: https://github.com/datanika-io/datanika-core/issues/862

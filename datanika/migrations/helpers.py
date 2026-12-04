@@ -21,6 +21,8 @@ PUBLIC_TABLES: set[str] = {
     "api_keys",
     "audit_logs",
     "catalog_entries",
+    "lineage_nodes",
+    "lineage_edges",
     "uploaded_files",
     "invitations",
     "sso_configs",

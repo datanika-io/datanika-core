@@ -140,6 +140,13 @@ def compile_transformation(
             node=f"model.tenant_{org_id}.{transform.name}",
         )
 
+    try:
+        from datanika.services.lineage_service import persist_project_manifest
+
+        persist_project_manifest(session, org_id, projects_dir)
+    except Exception:
+        logger.exception("Lineage persist failed (non-fatal)")
+
     return CompileResult(
         success=True,
         compiled_sql=result["compiled_sql"],

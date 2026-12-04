@@ -330,6 +330,13 @@ from datanika.services.health_routes import health_routes  # noqa: E402
 for _route in health_routes:
     app._api.routes.append(_route)
 
+# Visitor contact form. Unauthenticated, and not an API-key route. /api/ is
+# already proxied; this path needs no vhost entry. core#1745.
+from datanika.services.contact_routes import contact_routes  # noqa: E402
+
+for _route in contact_routes:
+    app._api.routes.append(_route)
+
 # Mount OpenAPI/Swagger docs
 from datanika.services.openapi import openapi_routes  # noqa: E402
 

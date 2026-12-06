@@ -1711,6 +1711,15 @@ jobs:
           scp e2e/scripts/bootstrap-authentik.sh root@$SSH_HOST:/opt/datanika/e2e-sso/scripts/
           scp e2e/scripts/seed-sso-configs.py root@$SSH_HOST:/opt/datanika/e2e-sso/scripts/
 
+          # A previous run can die before Cleanup Authentik's down -v. The next up -d
+          # then migrates the leftover authentik-pg volume and Authentik exits on
+          # relation "authentik_tenants_domain" already exists, before any spec runs.
+          # Reset project e2e only. This job holds staging-e2e-sso with
+          # cancel-in-progress false, so no sibling e2e-sso run is live. A down -v
+          # outside that group would destroy the other run's IdP. -p e2e and this
+          # compose file keep the application stack out of the command.
+          ssh root@$SSH_HOST "cd /opt/datanika/e2e-sso && docker compose -p e2e -f docker-compose.test.yml down -v"
+
           # Start with project name 'e2e' so containers are e2e-authentik-{db,server}-1
           # (matches the docker exec names in bootstrap-authentik.sh)
           ssh root@$SSH_HOST "cd /opt/datanika/e2e-sso && docker compose -p e2e -f docker-compose.test.yml up -d"

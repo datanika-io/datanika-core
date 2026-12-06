@@ -5,6 +5,7 @@ from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.connection import Connection, ConnectionDirection, ConnectionType
 from datanika.models.dependency import Dependency, NodeType
 from datanika.models.invitation import Invitation, InvitationStatus
+from datanika.models.lineage import LineageEdge, LineageNode
 from datanika.models.mcp_oauth import OAuthClient, OAuthGrant, OAuthToken
 from datanika.models.notification import Notification, NotificationType
 from datanika.models.notification_channel import ChannelType, NotificationChannel
@@ -53,6 +54,8 @@ __all__ = [
     "AuditAction",
     "CatalogEntry",
     "CatalogEntryType",
+    "LineageNode",
+    "LineageEdge",
     "UploadedFile",
     "OAuthClient",
     "OAuthGrant",

@@ -382,6 +382,8 @@ class TestOrgDeletion:
             "connections",
             "dependencies",
             "invitations",
+            "lineage_edges",
+            "lineage_nodes",
             "memberships",
             "notification_channels",
             "notifications",

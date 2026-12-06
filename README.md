@@ -151,9 +151,9 @@ this footnote's date looks old, check the source rather than trusting the number
 - [x] In-app notification center with Slack, Telegram, Email, Webhook channels
 - [x] SSO (SAML/OIDC) for Enterprise
 - [x] Usage-based billing (cloud plugin)
-- [x] 7,191 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed)
+- [x] 7,195 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed)
 - [x] Kubernetes Helm chart — in-tree at [`deploy/helm/datanika/`](deploy/helm/datanika/); installs the same image as the Compose path. Bundled Postgres/Redis are single-replica and not production-grade — point it at managed databases (see the chart README)
-- [ ] Data lineage visualization
+- [x] Data lineage visualization
 
 ---
 

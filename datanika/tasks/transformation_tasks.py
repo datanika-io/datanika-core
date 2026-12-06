@@ -195,6 +195,9 @@ def run_transformation(
         # `is True` rather than truthiness: dbt's verdict is a bool, so a value that is not one,
         # such as a stand-in that never set it, must not read as success.
         if result["success"] is True:
+            from datanika.services.lineage_service import remember_project_manifest
+
+            remember_project_manifest(session, org_id)
             execution_service.complete_run(
                 session,
                 org_id,

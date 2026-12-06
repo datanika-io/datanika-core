@@ -135,6 +135,7 @@ def sidebar() -> rx.Component:
                 sidebar_link(_t["nav.uploads"], "/uploads", "upload"),
                 sidebar_link(_t["nav.transformations"], "/transformations", "code"),
                 sidebar_link(_t["nav.pipelines"], "/pipelines", "git-branch"),
+                sidebar_link(_t["nav.lineage"], "/lineage", "git-merge"),
                 sidebar_link(_t["nav.models"], "/models", "database"),
                 sidebar_link(_t["nav.dependencies"], "/dag", "network"),
                 sidebar_link(_t["nav.schedules"], "/schedules", "clock"),

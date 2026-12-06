@@ -414,6 +414,27 @@ def _seed_identifiable_rows(conn) -> dict[str, int]:
         created_at=_ts(next(n)),
         updated_at=_ts(next(n)),
     )
+    ids["lineage_nodes"] = _insert(
+        conn,
+        "lineage_nodes",
+        node_key="load:preservation",
+        kind="load",
+        name="qa preservation load",
+        relation="qa_raw.qa_preservation_orders",
+        schema_name="qa_raw",
+        org_id=org,
+        created_at=_ts(next(n)),
+        updated_at=_ts(next(n)),
+    )
+    ids["lineage_edges"] = _insert(
+        conn,
+        "lineage_edges",
+        from_key="load:preservation",
+        to_key="model.proj.qa_preservation",
+        org_id=org,
+        created_at=_ts(next(n)),
+        updated_at=_ts(next(n)),
+    )
     ids["uploaded_files"] = _insert(
         conn,
         "uploaded_files",

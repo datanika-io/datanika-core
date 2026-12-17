@@ -54,6 +54,12 @@ render*, and only a switcher lets someone override it.
 
 ``xfail(strict=True)``: green on ``dev`` today so it holds no promotion, and it
 fails the moment either fix lands unless the marker goes with it.
+
+Measured 2026-12-17 on ``origin/dev`` ``4839975``: the four contract routes
+call ``language_switcher(`` in the page module. The strict xfail is the other
+three routes ``unreachable_translated_surfaces()`` still returns —
+``/auth/complete``, ``/confirm-email-change``, ``/oauth/consent`` — and it
+names core#1754. core#696 stays the closed four-page contract.
 """
 
 import ast
@@ -370,11 +376,12 @@ class TestTranslatedCopyIsReachableInEveryLocale:
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "core#696 AC1 is the four pre-auth pages, and those are asserted "
-            "above without this marker. Other translated pages still render "
-            "copy with no locale control, and Accept-Language stays out. A "
-            "switcher on the four must not turn this finding into an "
-            "unexpected pass."
+            "core#1754: /auth/complete, /confirm-email-change, and "
+            "/oauth/consent still render translated copy and call neither "
+            "language_switcher( nor page_layout(. The four pre-auth pages "
+            "are asserted above without this marker. Accept-Language stays "
+            "unread. A switcher on the four must not turn this finding into "
+            "an unexpected pass."
         ),
     )
     def test_no_page_renders_copy_its_viewer_cannot_choose_the_language_of(self):
@@ -389,5 +396,5 @@ class TestTranslatedCopyIsReachableInEveryLocale:
             + f"\n{total} distinct keys × 8 non-English locales are undisplayable. "
             "Fix either half: read Accept-Language on first load (fixes first "
             "render for everyone), or mount the switcher on these pages (lets "
-            "someone override it). See core#696."
+            "someone override it). See core#1754."
         )

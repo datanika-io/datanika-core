@@ -212,12 +212,21 @@ class TestAgainstTheRealTree:
         assert tokens == set(tokens_to_markers(markers)), (
             "closing every issue the tree names must produce a finding for every one of them"
         )
-        assert len(tokens) >= 2, "too few distinct issues for this arming to mean much"
+        assert tokens, "the real census names no issue"
+        # The locale fix can legitimately leave only one live issue in the census.
+        # Exercise distinct-token routing with an injected second issue.
+        control = Marker("tests/control.py", None, frozenset({"core#1", "cloud#2"}), False)
+        assert {f.token for f in audit([control], all_closed)} == {"core#1", "cloud#2"}
 
     def test_control_the_census_covers_both_static_and_table_driven_markers(self) -> None:
         markers = applied_markers(REPO_ROOT)
-        assert any(not m.via_table for m in markers), "no static marker in the census"
-        assert any(m.via_table for m in markers), "no table-driven marker in the census"
+        assert markers, "no markers in the census"
+        # Either marker style can disappear as the underlying issues are fixed.
+        controls = [
+            Marker("tests/static.py", None, frozenset({"core#1"}), False),
+            Marker("tests/table.py", "entry", frozenset({"core#2"}), True),
+        ]
+        assert {f.token for f in audit(controls, all_closed)} == {"core#1", "core#2"}
 
 
 # ======================================================================================

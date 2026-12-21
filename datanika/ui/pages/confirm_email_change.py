@@ -10,6 +10,7 @@ The page load validates and does not consume. The button does.
 
 import reflex as rx
 
+from datanika.ui.components.language_switcher import language_switcher
 from datanika.ui.state.email_change_state import EmailChangeState
 from datanika.ui.state.i18n_state import I18nState
 
@@ -53,6 +54,7 @@ def _confirm() -> rx.Component:
 def confirm_email_change_page() -> rx.Component:
     return rx.center(
         rx.vstack(
+            language_switcher(suppress_autofill=False),
             _brand(),
             rx.cond(
                 EmailChangeState.confirmed,

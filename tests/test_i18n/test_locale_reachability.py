@@ -373,17 +373,6 @@ class TestALocaleChosenOnLoginRendersAfterLogin:
 
 
 class TestTranslatedCopyIsReachableInEveryLocale:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "core#1754: /auth/complete, /confirm-email-change, and "
-            "/oauth/consent still render translated copy and call neither "
-            "language_switcher( nor page_layout(. The four pre-auth pages "
-            "are asserted above without this marker. Accept-Language stays "
-            "unread. A switcher on the four must not turn this finding into "
-            "an unexpected pass."
-        ),
-    )
     def test_no_page_renders_copy_its_viewer_cannot_choose_the_language_of(self):
         offenders = [
             item for item in unreachable_translated_surfaces() if item[0] not in CONTRACT_ROUTES

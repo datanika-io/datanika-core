@@ -20,6 +20,7 @@ granted.
 
 import reflex as rx
 
+from datanika.ui.components.language_switcher import language_switcher
 from datanika.ui.state.auth_state import AuthState
 from datanika.ui.state.i18n_state import I18nState
 from datanika.ui.state.mcp_consent_state import McpConsentState
@@ -282,10 +283,16 @@ def _error() -> rx.Component:
 
 def oauth_consent_page() -> rx.Component:
     return rx.center(
-        rx.cond(
-            McpConsentState.is_loading,
-            rx.vstack(rx.spinner(size="3"), spacing="3", align="center", **_CARD),
-            rx.cond(McpConsentState.has_error, _error(), _prompt()),
+        rx.vstack(
+            language_switcher(suppress_autofill=False),
+            rx.cond(
+                McpConsentState.is_loading,
+                rx.vstack(rx.spinner(size="3"), spacing="3", align="center", **_CARD),
+                rx.cond(McpConsentState.has_error, _error(), _prompt()),
+            ),
+            width="100%",
+            max_width="440px",
+            align="center",
         ),
         height="100vh",
         padding="16px",

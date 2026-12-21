@@ -79,7 +79,7 @@ ARG DATANIKA_IMAGE_EDITION=cloud
 # Re-checked 2026-11-24: `docker buildx imagetools inspect python:3.12-slim` still
 # reports this index digest. A digest edit would name the same parent and leave
 # the package step cached (core#1313). The refresh is APT_REFRESHED_ON.
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS base
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS base
 
 # The package layer's refresh date (see HOW TO REFRESH above). Declared directly before the RUN
 # it invalidates and printed by it, so a reorder cannot quietly detach the two
@@ -93,7 +93,7 @@ FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb
 # 1.21.3-5+deb13u2. libpq5 and libpq-dev stayed 17.12-0+deb13u1. Nothing was
 # kept back.
 # Run 43876329693 served this step from cache at APT_REFRESHED_ON=2026-11-09.
-ARG APT_REFRESHED_ON=2026-11-25
+ARG APT_REFRESHED_ON=2026-12-21
 
 # System deps for psycopg2, bcrypt, cryptography, and xmlsec/lxml (SAML).
 # libxml2-dev/libxslt1-dev/libxmlsec1-dev/pkg-config + zlib1g-dev/libssl-dev let

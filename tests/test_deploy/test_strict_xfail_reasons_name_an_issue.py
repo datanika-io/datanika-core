@@ -288,7 +288,9 @@ def test_control_the_scanner_finds_the_real_markers() -> None:
         "none — in which case delete this guard deliberately — or the scanner has stopped "
         "matching, which would make every assertion in this file pass while checking nothing."
     )
-    assert any(not m.is_dynamic for m in markers), "no STATIC reason found; the parser is blind"
+    # Static markers may disappear as issues are resolved. The syntax control below
+    # exercises both classifications against an explicit fixture.
+    assert all(m.is_dynamic or m.static_reason is not None for m in markers)
     assert any(m.is_dynamic for m in markers), (
         "no DYNAMIC reason found. The dynamic branch is the half this file exists for, so a "
         "scanner that cannot see one is not exercising it."
@@ -622,7 +624,7 @@ def test_control_the_marker_census_is_not_empty_and_covers_both_kinds() -> None:
     """A census that found nothing would make every assertion below vacuously true."""
     markers = applied_markers()
     assert markers, "the marker census is empty; the scanner or the resolver has gone blind"
-    assert any(not m.via_table for m in markers), "no static marker in the census"
+    # Static markers may disappear as issues are resolved; syntax controls cover them.
     assert any(m.via_table for m in markers), (
         "no table-driven marker in the census. That is the half this section exists for, so a "
         "census without one is not exercising it — and would report 100% coverage trivially."

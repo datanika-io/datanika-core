@@ -12,7 +12,7 @@ from datanika.errors import UserFacingError
 from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection, ConnectionType
 from datanika.models.dependency import NodeType
-from datanika.models.run import CatalogSyncVerdict
+from datanika.models.run import CatalogSyncVerdict, RunStatus
 from datanika.models.upload import Upload, UploadMode, UploadStatus
 from datanika.services.catalog_service import CatalogService, dbt_sources_for_entries
 from datanika.services.connection_service import _build_sa_url, get_org_connection
@@ -166,12 +166,8 @@ def run_upload(
 
         session = get_sync_session()
 
-    if encryption is None:
-        from datanika.config import settings
-
-        encryption = EncryptionService(settings.credential_encryption_key)
-
     held_secrets = None
+    beating = None
     try:
         # core#657 §7 2a, the pre-flight checkpoint — before the quota gate, so a run the user
         # cancelled while it was queued consults nothing, starts nothing and marks nothing ERROR.
@@ -180,15 +176,15 @@ def run_upload(
                 session.commit()
             return
 
-        # Check run quota before starting (cloud plugin may block).
-        # Uploads are Path A with predicted_runs=1 — one submission
-        # counts as one run for both gating and metering, per
-        # datanika-cloud/docs/billing_contract.md.
-        from datanika.hooks import emit
-
-        emit("run.before_execute", session=session, org_id=org_id, predicted_runs=1)
-
+        # core#1764. A redelivery is not pending. Return before the quota gate and
+        # before the upload is loaded, so a refusal cannot fail the run that is
+        # already working and a missing upload row is not an error on this path.
         run = get_org_run(session, org_id, run_id)
+        if run is None or run.status != RunStatus.PENDING:
+            state = "missing" if run is None else run.status.value
+            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            return
+
         upload = session.execute(
             select(Upload).where(Upload.id == run.target_id, Upload.org_id == org_id)
         ).scalar_one()
@@ -203,16 +199,17 @@ def run_upload(
         # core#1404 §2.4. An incremental upload's runs share one cursor, so a run starts only when
         # no other run of the upload is running, and a refused run says which one is. It is
         # recorded as FAILED without touching the upload's own status: the run in progress is
-        # healthy, and the upload is not in error.
+        # healthy, and the upload is not in error. The claim is the same pending-only update
+        # as every other run (core#1764): a redelivery does not proceed and does not fail.
         if upload.mode != UploadMode.ELT and has_resumable_cursor(
             src_conn.connection_type.value, upload.dlt_config or {}
         ):
-            busy = execution_service.start_exclusive_upload_run(session, org_id, run_id, upload.id)
-            if busy is not None:
+            claim = execution_service.start_exclusive_upload_run(session, org_id, run_id, upload.id)
+            if claim.busy_run_id is not None:
                 refusal = (
-                    f"Another run of this upload is in progress: run {busy}. This run did not "
-                    "start, so nothing was read or loaded. If that run is not actually running, "
-                    "cancel it and run the upload again."
+                    f"Another run of this upload is in progress: run {claim.busy_run_id}. "
+                    "This run did not start, so nothing was read or loaded. If that run is "
+                    "not actually running, cancel it and run the upload again."
                 )
                 execution_service.fail_run(
                     session, org_id, run_id, error_message=refusal, logs=refusal
@@ -220,11 +217,28 @@ def run_upload(
                 if own_session:
                     session.commit()
                 return
+            if not claim.proceed:
+                logger.info("Run %s is %s; this delivery does nothing", run_id, run.status.value)
+                return
         else:
-            execution_service.start_run(session, org_id, run_id)
+            started = execution_service.start_run(session, org_id, run_id)
+            if started is None or started.status != RunStatus.RUNNING:
+                state = "missing" if started is None else started.status.value
+                logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+                return
+
+        # Quota only after this delivery owns the claim. A second delivery whose
+        # gate would refuse must not fail the run the first worker is using.
+        from datanika.hooks import emit
+
+        emit("run.before_execute", session=session, org_id=org_id, predicted_runs=1)
         if own_session:
             session.commit()
 
+        if encryption is None:
+            from datanika.config import settings
+
+            encryption = EncryptionService(settings.credential_encryption_key)
         src_config = encryption.decrypt(src_conn.config_encrypted)
         dst_config = encryption.decrypt(dst_conn.config_encrypted)
         # core#1460: from here on, nothing this run stores carries either connection's secrets.
@@ -237,6 +251,13 @@ def run_upload(
             if own_session:
                 session.commit()
             return
+
+        # core#1764. The tick uses its own session, so one long engine call does not
+        # freeze the heartbeat the sweep reads.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
 
         if upload.mode == UploadMode.ELT:
             # V2 P3 — ELT path: stream source → Arrow → raw schema
@@ -559,6 +580,8 @@ def run_upload(
         )
 
     finally:
+        if beating is not None:
+            beating.__exit__(None, None, None)
         # core#1460: stop redacting with this run's connection secrets once nothing more is stored.
         if held_secrets is not None:
             release_run_secrets(held_secrets)
@@ -590,7 +613,11 @@ def run_upload_task(
     dep_attempts: int = 0,
 ):
     """Celery entry point for upload execution."""
+    from datanika.tasks.delivery import duplicate_delivery
     from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
+    if duplicate_delivery(org_id, run_id):
+        return
 
     if scheduled:
         from datanika.tasks.dependency_helpers import check_deps_or_retry

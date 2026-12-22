@@ -138,6 +138,16 @@ it is refused, and a refusal says which run is in progress.
 in the core edition), not a per-upload lock, so two runs of one upload can overlap today and will share
 a cursor after the fix.
 
+A second delivery of a run that is already running or finished does not start the engine and does
+not fail that run ([core#1764]). The claim is a conditional update from pending to running. While
+the worker is inside the engine it writes `heartbeat_at` about once a minute, from outside that
+call, so one long extract does not freeze the timestamp. A sweep fails a running row whose
+heartbeat is older than five minutes. The message says the worker stopped, rows already written
+stay in the destination, and nothing is restarted. A NULL heartbeat was written by code that does
+not record one, and the sweep does not fail that row for its age. The heartbeat measures whether
+the worker is alive. It is not a limit on how long a healthy run may take, and no age of the run
+by itself decides that the run is stale.
+
 ### 2.5 · AC2e — every surface that accepts a cursor resumes, or refuses it at save
 
 The product never calls something incremental that does not resume. Engineering enumerates the surfaces

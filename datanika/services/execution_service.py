@@ -3,6 +3,7 @@
 import logging
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, aliased
@@ -226,6 +227,19 @@ def _settle(session: Session, org_id: int, run: Run, **values) -> bool:
     return False
 
 
+class UploadClaim(NamedTuple):
+    """What one call of :meth:`ExecutionService.start_exclusive_upload_run` did.
+
+    ``proceed`` is true only when this call moved the row from pending to
+    running. ``busy_run_id`` is another run of the same upload that already
+    holds the cursor. Both false means this delivery does nothing: the run
+    was already running or already finished, or a stop was requested.
+    """
+
+    proceed: bool
+    busy_run_id: int | None = None
+
+
 class ExecutionService:
     def create_run(
         self,
@@ -275,26 +289,69 @@ class ExecutionService:
         return self.create_run(session, org_id, target_type, target_id)
 
     def start_run(self, session: Session, org_id: int, run_id: int) -> Run | None:
+        """Claim a pending run.
+
+        Returns the run when this call moved it to ``running``, and when a stop
+        was already requested (the caller then records that and does not start
+        the engine). Returns ``None`` when the run is missing, already running,
+        or already finished: a redelivered message must not start it again
+        (core#1764).
+        """
         run = get_org_run(session, org_id, run_id)
         if run is None:
             return None
-        # core#657: a run cancelled while PENDING stays CANCELLED, and gets no start time.
-        _transition_unless_cancelled(
-            session, org_id, run, status=RunStatus.RUNNING, started_at=datetime.now(UTC)
+        # Pending only. ``_transition_unless_cancelled`` would also rewrite a
+        # running or finished row, which is how a redelivery started the engine
+        # a second time. A stop requested while pending still matches nothing
+        # here, and the refresh below hands that row back unchanged.
+        now = datetime.now(UTC)
+        result = session.execute(
+            update(Run)
+            .where(
+                Run.id == run.id,
+                Run.org_id == org_id,
+                Run.status == RunStatus.PENDING,
+            )
+            .values(status=RunStatus.RUNNING, started_at=now, heartbeat_at=now)
+            .execution_options(synchronize_session=False)
         )
-        return run
+        session.refresh(run, attribute_names=["status", "started_at", "heartbeat_at"])
+        if result.rowcount == 1:
+            return run
+        if run.status in CANCEL_REQUESTED_RUN_STATUSES:
+            return run
+        return None
+
+    def touch_heartbeat(self, session: Session, org_id: int, run_id: int) -> None:
+        """Record that the worker which claimed ``run_id`` is still in its engine call.
+
+        A row that is not ``running`` is left alone, so a tick that lands after
+        the run finished does not rewrite a terminal row.
+        """
+        session.execute(
+            update(Run)
+            .where(
+                Run.id == run_id,
+                Run.org_id == org_id,
+                Run.status == RunStatus.RUNNING,
+            )
+            .values(heartbeat_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        session.flush()
 
     def start_exclusive_upload_run(
         self, session: Session, org_id: int, run_id: int, upload_id: int
-    ) -> int | None:
+    ) -> UploadClaim:
         """Start a run of an incremental upload unless another run of it is running (core#1404).
 
         ``SPEC_INCREMENTAL_UPLOADS`` §2.4. An incremental upload's runs share one cursor, so two of
         them extracting at once would both read past the same value and both land the same rows.
 
-        Returns ``None`` when this call started the run, or when the run was cancelled, which the
-        caller's pre-engine checkpoint then stops exactly as after :meth:`start_run`. Otherwise it
-        returns the id of the run in progress and leaves this run ``PENDING``. The caller commits.
+        ``proceed`` is true only when this call moved the row from pending to running. A
+        redelivery of the same run finds it already running or finished and does not proceed
+        (core#1764). ``busy_run_id`` is a different run of this upload, and this run stays
+        ``PENDING``. The caller commits.
 
         🚨 **The row lock on the upload is the guarantee, not the ``NOT EXISTS``.** Two claims whose
         ``UPDATE``s overlap each read the committed state from before either wrote, so each finds no
@@ -304,13 +361,14 @@ class ExecutionService:
         uncommitted and asserts the second one waits. SQLite ignores ``FOR UPDATE``, and serialises
         writers instead.
 
-        ⚠️ **No timeout decides that a run is stale.** A run left ``RUNNING`` by a worker that died
-        keeps refusing, and the refusal says to cancel it, which the user can do. A timeout would
-        let a long, healthy run be joined by a second one.
+        ⚠️ **No timeout decides that a run is stale.** A heartbeat measures whether the worker is
+        still alive, not how long the run has taken. A running row whose ``heartbeat_at`` is NULL
+        was started by code that does not write one, and nothing here fails it for being old. A
+        long, healthy run keeps its heartbeat and is not joined by a second one.
         """
         run = get_org_run(session, org_id, run_id)
         if run is None:
-            return None
+            return UploadClaim(proceed=False)
         other = aliased(Run)
         in_progress = select(other.id).where(
             other.org_id == org_id,
@@ -327,24 +385,28 @@ class ExecutionService:
         # A run in progress can finish between the refused UPDATE and the read of its id, so the
         # claim is retried rather than reporting a run that no longer holds the cursor.
         for _attempt in range(3):
+            now = datetime.now(UTC)
             started = session.execute(
                 update(Run)
                 .where(
                     Run.id == run_id,
                     Run.org_id == org_id,
-                    Run.status != RunStatus.CANCELLED,
+                    Run.status == RunStatus.PENDING,
                     ~in_progress.exists(),
                 )
-                .values(status=RunStatus.RUNNING, started_at=datetime.now(UTC))
+                .values(status=RunStatus.RUNNING, started_at=now, heartbeat_at=now)
                 .execution_options(synchronize_session=False)
             )
-            session.refresh(run, attribute_names=["status", "started_at"])
-            if started.rowcount == 1 or run.status == RunStatus.CANCELLED:
-                return None
+            session.refresh(run, attribute_names=["status", "started_at", "heartbeat_at"])
+            if started.rowcount == 1:
+                return UploadClaim(proceed=True)
+            if run.status != RunStatus.PENDING:
+                # Already running, finished, or a stop was requested. Not another run.
+                return UploadClaim(proceed=False)
             busy = session.execute(in_progress.order_by(other.id).limit(1)).scalar_one_or_none()
             if busy is not None:
-                return busy
-        return None
+                return UploadClaim(proceed=False, busy_run_id=busy)
+        return UploadClaim(proceed=False)
 
     def is_cancelled_now(self, session: Session, org_id: int, run_id: int) -> bool:
         """Is the run cancelled, read from the DATABASE — never from the session's identity map?

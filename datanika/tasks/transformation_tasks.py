@@ -10,6 +10,7 @@ from datanika.errors import UserFacingError
 from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection
 from datanika.models.dependency import NodeType
+from datanika.models.run import RunStatus
 from datanika.models.transformation import Transformation
 from datanika.models.user import Organization
 from datanika.services.catalog_service import CatalogService
@@ -104,6 +105,7 @@ def run_transformation(
         session = get_sync_session()
 
     held_secrets = None
+    beating = None
     try:
         # core#657 §7 2a, the pre-flight checkpoint — before the quota gate (see run_upload).
         if execution_service.skip_if_cancelled(session, org_id, run_id):
@@ -111,14 +113,23 @@ def run_transformation(
                 session.commit()
             return
 
-        # Check run quota before starting (cloud plugin may block).
+        # core#1764. Claim before the quota gate. A redelivery must not fail this run.
+        run = get_org_run(session, org_id, run_id)
+        if run is None or run.status != RunStatus.PENDING:
+            state = "missing" if run is None else run.status.value
+            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            return
+        started = execution_service.start_run(session, org_id, run_id)
+        if started is None or started.status != RunStatus.RUNNING:
+            state = "missing" if started is None else started.status.value
+            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            return
+
         # Standalone transformations are Path A with predicted_runs=1,
         # per datanika-cloud/docs/billing_contract.md.
         from datanika.hooks import emit
 
         emit("run.before_execute", session=session, org_id=org_id, predicted_runs=1)
-
-        execution_service.start_run(session, org_id, run_id)
         if own_session:
             session.commit()
 
@@ -182,6 +193,12 @@ def run_transformation(
             if own_session:
                 session.commit()
             return
+        # core#1764. The tick uses its own session, so one long dbt call does not
+        # freeze the heartbeat the sweep reads.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
         result = dbt_svc.run_model(org_id, transformation.name)
 
         # core#1361. dbt reports a failed model through `success` and does not raise. Measured on
@@ -260,6 +277,8 @@ def run_transformation(
             )
 
     finally:
+        if beating is not None:
+            beating.__exit__(None, None, None)
         # core#1460: stop redacting with this run's connection secrets once nothing more is stored.
         if held_secrets is not None:
             release_run_secrets(held_secrets)
@@ -277,7 +296,11 @@ def run_transformation_task(
     dep_attempts: int = 0,
 ):
     """Celery entry point for transformation execution."""
+    from datanika.tasks.delivery import duplicate_delivery
     from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
+    if duplicate_delivery(org_id, run_id):
+        return
 
     if scheduled:
         from datanika.models.dependency import NodeType

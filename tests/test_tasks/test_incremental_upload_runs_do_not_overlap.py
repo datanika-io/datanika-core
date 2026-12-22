@@ -240,7 +240,9 @@ class TestOverlappingRuns:
         holder, contender = sessions(), sessions()
         decided: dict = {}
         try:
-            assert service.start_exclusive_upload_run(holder, org_id, first, upload_id) is None
+            assert (
+                service.start_exclusive_upload_run(holder, org_id, first, upload_id).proceed is True
+            )
 
             def _contend():
                 decided["busy"] = service.start_exclusive_upload_run(
@@ -261,6 +263,38 @@ class TestOverlappingRuns:
             contender.close()
 
         assert still_waiting, "the second claim decided while the first was uncommitted"
-        assert decided.get("busy") == first, decided
+        assert decided.get("busy") is not None and decided["busy"].busy_run_id == first, decided
         assert decided["at"] >= committed_at
         assert _run_row(sessions, second).status == RunStatus.PENDING
+
+    def test_two_claims_of_one_pending_run_one_wins(self, sessions):
+        """The same run, claimed twice at once, on Postgres. Exactly one update lands."""
+        with sessions() as setup:
+            org = Organization(name="One claim", slug=f"one-claim-{time.time_ns()}")
+            setup.add(org)
+            setup.flush()
+            run = ExecutionService().create_run(setup, org.id, NodeType.UPLOAD, 1)
+            setup.commit()
+            org_id, run_id = org.id, run.id
+
+        winners: list[bool] = []
+        barrier = threading.Barrier(2)
+
+        def _claim() -> None:
+            session = sessions()
+            try:
+                barrier.wait(WAIT)
+                got = ExecutionService().start_run(session, org_id, run_id)
+                session.commit()
+                winners.append(got is not None and got.status == RunStatus.RUNNING)
+            finally:
+                session.close()
+
+        threads = [threading.Thread(target=_claim) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(WAIT)
+
+        assert winners.count(True) == 1, winners
+        assert _run_row(sessions, run_id).status == RunStatus.RUNNING

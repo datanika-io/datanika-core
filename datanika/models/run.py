@@ -133,3 +133,9 @@ class Run(Base, TenantMixin, TimestampMixin):
     # ``c3a8e1f4b7d2``. Nullable, no default, no foreign key: previously deployed
     # workers insert runs without naming the column.
     caused_by_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # core#1764. The worker that claimed this run writes it about once a minute,
+    # from outside the engine call. NULL means that worker does not write one
+    # (code from before this column, or a path that never started the heartbeat)
+    # and the sweep does not fail those rows. Nullable, no default: a previously
+    # deployed worker updates ``runs`` without naming the column.
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

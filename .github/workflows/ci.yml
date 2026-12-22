@@ -2104,3 +2104,34 @@ jobs:
   # Prod post-deploy smoke gates (smoke = URL gate, smoke-prod = pytest shape)
   # moved to .github/workflows/deploy-pointer.yml — they run after the prod deploy
   # there (needs: deploy), since prod deploy left ci.yml on 2026-07-17.
+
+  # core#1764. Informational. A real Redis and a real Celery worker record how
+  # many times a short task and a long task start. A long count of 1 is a
+  # result (reproduced=no), not a failure. The job exits 1 only when that
+  # reading cannot be trusted. Not a required check, and it does not run on
+  # merge_group: a queue entry does not need this measurement.
+  redis-redelivery:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the locked Celery stack
+        run: pip install celery==5.6.2 kombu==5.6.2 redis==6.4.0
+      - name: Observe one restore cycle
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/0
+        run: python scripts/redis_redelivery_probe.py

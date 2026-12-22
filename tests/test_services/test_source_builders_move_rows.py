@@ -421,12 +421,7 @@ requires_docker = pytest.mark.skipif(
 
 
 def _s3fs_available() -> bool:
-    """Is the s3 protocol resolvable at all?
-
-    Asked by importing, not by reading a lockfile. fsspec maps the ``s3``
-    protocol to ``s3fs`` specifically, so this import is the actual precondition
-    for every ``s3://`` URL in the product.
-    """
+    """Whether the old s3fs import still succeeds. The load path no longer needs it."""
     try:
         import s3fs  # noqa: F401
     except ImportError:
@@ -434,31 +429,25 @@ def _s3fs_available() -> bool:
     return True
 
 
-#: 🚨 This marker is the ONE case in this file where a skip is expected in CI too,
-#: and that is a deliberate departure from ``requires_docker`` directly above.
-#:
-#: ``s3fs`` was dropped in core#825 and is absent EVERYWHERE, CI included, so
-#: ``requires_docker``'s "hard-fail in CI" polarity would wedge the build
-#: permanently rather than tell anyone anything. The hazard that polarity exists
-#: to prevent — a probe that skips itself into a meaningless green — is instead
-#: covered from the other side, by
-#: ``tests/test_security/test_dependency_advisories.py::TestDeferredCapability``:
-#: that suite fails the day the blocker lifts, and its failure message names
-#: this marker. So the pair is: these tests may skip indefinitely, and something
-#: else is responsible for noticing when they should stop.
-#:
-#: ⚠️ Do NOT delete these tests. They are the only executable evidence that
-#: ``s3://`` ever worked, they cost four months to write (core#684), and the
-#: capability is still documented at datanika.io/docs/connectors/s3/. Deleting
-#: them converts a recorded deferral into a silent, unrecoverable capability
-#: loss.
+def _arrow_s3_available() -> bool:
+    """The s3:// load path uses pyarrow's S3 filesystem, not s3fs (core#863)."""
+    try:
+        from pyarrow.fs import S3FileSystem  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+#: The four ``TestS3FileSourceMovesRows`` methods below are unchanged. This
+#: marker used to skip them whenever ``s3fs`` was absent, which is every
+#: environment, including CI. The Arrow filesystem is what the loader uses, so
+#: the skip yields when that filesystem imports. ``requires_docker`` still
+#: skips them locally when Docker is off, and still fails CI if Docker is
+#: missing. Do not delete the tests.
 requires_s3fs = pytest.mark.skipif(
-    not _s3fs_available(),
+    not _arrow_s3_available() and not _s3fs_available(),
     reason=(
-        "s3fs is not installed (core#825). dbt-bigquery 1.12.0 through 1.12.2 "
-        "declare google-cloud-storage>=2.4,<3.2; published 1.12.3 allows <4.0. "
-        "s3fs is still not declared. See BLOCKED_BY_S3FS_CONFLICT in "
-        "tests/test_security/test_dependency_advisories.py."
+        "Neither pyarrow's S3 filesystem nor s3fs imports, so an s3:// load cannot run (core#863)."
     ),
 )
 
@@ -1248,18 +1237,9 @@ class TestS3FileSourceMovesRows:
     a capability and never once executed it. The deferral held for four months,
     over the transport belonging to the format ``#492`` actually broke.
 
-    🔴 **SKIPPED SINCE core#825 — the capability is not currently shipped.**
-    ``s3fs`` was dropped as a consequence of taking the ``redshift-connector``
-    CVE-2026-8838 fix and moving the dbt stack off its 1.7 pin; without it,
-    fsspec cannot resolve the ``s3`` protocol at all. ``gs://`` (gcsfs) and
-    ``az://`` (adlfs) are unaffected.
-
-    ⚠️ **These tests are not obsolete and must not be deleted.** They are the
-    only executable evidence this transport ever worked, and
-    ``datanika.io/docs/connectors/s3/`` still documents it. The failure that
-    matters now is not theirs — it is that a documented connector has no working
-    implementation. See ``requires_s3fs`` above for the exact constraint pair and
-    the re-check trigger.
+    The loader reaches MinIO through pyarrow's S3 filesystem, not ``s3fs``.
+    The four methods below are the ones core#863 says must pass unmodified.
+    ``gs://`` (gcsfs) and ``az://`` (adlfs) are a different path.
 
     **Why "csv already passes" does not cover this.** Every other file test in
     this module reads from a local directory, so ``filesystem()`` resolves to
@@ -1425,3 +1405,77 @@ class TestS3FileSourceMovesRows:
             _extract_load(
                 tmp_path, "s3", self._config(bucket, "no-such-prefix"), {"file_glob": "*.csv"}
             )
+
+    def _assert_credentials_absent(self, text: str, *extra: str) -> None:
+        for secret in (self.ACCESS_KEY, self.SECRET_KEY, *extra):
+            assert secret not in text, text
+
+    def test_several_csv_files_under_one_prefix_all_land(self, tmp_path, bucket):
+        """Criterion 2: one prefix, more than one file, through the upload entrypoint."""
+        import boto3
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=bucket,
+            aws_access_key_id=self.ACCESS_KEY,
+            aws_secret_access_key=self.SECRET_KEY,
+            region_name="us-east-1",
+        )
+        client.put_object(Bucket=self.BUCKET, Key="many/a.csv", Body=self._csv_bytes())
+        client.put_object(
+            Bucket=self.BUCKET,
+            Key="many/b.csv",
+            Body=b"id,name,price\n4,delta,400\n",
+        )
+        db_path = _extract_load(
+            tmp_path, "s3", self._config(bucket, "many"), {"file_glob": "*.csv"}
+        )
+        rows = _rows(db_path, "s3")
+        assert rows == [
+            ("alpha", 100),
+            ("beta", 200),
+            ("gamma", 300),
+            ("delta", 400),
+        ], rows
+
+    def test_a_second_run_does_not_load_the_same_file_twice(self, tmp_path, bucket):
+        """Criterion 4: the same prefix loaded again still holds each row once."""
+        config = self._config(bucket, "csv")
+        dlt_config = {"file_glob": "*.csv"}
+        first = _extract_load(tmp_path, "s3", config, dlt_config)
+        assert _rows(first, "s3") == [("alpha", 100), ("beta", 200), ("gamma", 300)]
+        second = _extract_load(tmp_path, "s3", config, dlt_config)
+        assert _rows(second, "s3") == [("alpha", 100), ("beta", 200), ("gamma", 300)]
+
+    def test_an_empty_prefix_names_the_miss_without_the_credentials(self, tmp_path, bucket):
+        with pytest.raises(DltRunnerError, match="No files matched") as caught:
+            _extract_load(
+                tmp_path, "s3", self._config(bucket, "no-such-prefix"), {"file_glob": "*.csv"}
+            )
+        self._assert_credentials_absent(str(caught.value))
+
+    def test_a_wrong_key_fails_without_the_credentials(self, tmp_path, bucket):
+        wrong = "wrong-secret-value"
+        config = self._config(bucket, "csv")
+        config["aws_secret_access_key"] = wrong
+        with pytest.raises(Exception) as caught:
+            _extract_load(tmp_path, "s3", config, {"file_glob": "*.csv"})
+        text = str(caught.value)
+        self._assert_credentials_absent(text, wrong)
+        lowered = text.lower()
+        assert any(
+            word in lowered
+            for word in ("denied", "forbidden", "invalid", "credential", "signature", "access")
+        ), text
+
+    def test_a_missing_bucket_fails_without_the_credentials(self, tmp_path, bucket):
+        config = self._config(bucket, "csv")
+        config["bucket_url"] = "s3://no-such-probe-bucket/csv"
+        with pytest.raises(Exception) as caught:
+            _extract_load(tmp_path, "s3", config, {"file_glob": "*.csv"})
+        text = str(caught.value)
+        self._assert_credentials_absent(text)
+        lowered = text.lower()
+        assert any(word in lowered for word in ("bucket", "not found", "nosuchbucket", "exist")), (
+            text
+        )

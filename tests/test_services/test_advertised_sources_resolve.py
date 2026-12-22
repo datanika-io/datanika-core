@@ -26,9 +26,9 @@ when the news is good. It cannot answer *"are we still selling it while we
 can't?"* Those two questions fail at opposite moments.
 
 And the four `TestS3FileSourceMovesRows` tests that would have caught it at
-runtime are `skipif`-ed on `_s3fs_available()` — **disabled by the same condition
-that breaks the capability**. A skip is the same colour as a pass, so the suite
-went quiet exactly when it should have got louder (`docs/QA_RULES.md` §11).
+runtime were `skipif`-ed on `_s3fs_available()` — disabled by the same condition
+that broke the capability. That skip now yields when pyarrow's S3 filesystem
+imports, so CI runs those four methods unmodified. The picker stays withdrawn.
 
 ## What this file asserts
 

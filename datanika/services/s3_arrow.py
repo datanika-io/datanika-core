@@ -16,6 +16,29 @@ class S3ArrowFS(ArrowFSWrapper):
         return entry
 
 
+def _endpoint_override(endpoint_url: str) -> tuple[str, str]:
+    """Turn a stored endpoint URL into Arrow's ``endpoint_override`` and scheme.
+
+    PyArrow documents ``endpoint_override`` as a connect string such as
+    ``localhost:9000``. The AWS SDK underneath also accepts a path prefix
+    (``host:port/prefix``) and uses it on each request, so a non-empty path is
+    kept. A trailing slash is not part of that connect string: ``urlsplit``
+    stores ``http://localhost:9000/`` with path ``/``, and concatenating that
+    path produced ``localhost:9000/``. Query strings and fragments make the
+    SDK reject the endpoint as an invalid URI, and userinfo belongs in the
+    access-key fields rather than the host.
+    """
+    endpoint = urlsplit(endpoint_url.strip())
+    if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
+        raise UserFacingError("S3 endpoint must be an HTTP or HTTPS URL")
+    if endpoint.username is not None or endpoint.password is not None:
+        raise UserFacingError("S3 endpoint URL must not include credentials")
+    if endpoint.query or endpoint.fragment:
+        raise UserFacingError("S3 endpoint URL must not include a query or fragment")
+    path = endpoint.path.rstrip("/")
+    return endpoint.netloc + path, endpoint.scheme
+
+
 def build_s3_filesystem(config: dict) -> ArrowFSWrapper:
     options = {}
     for source, target in (
@@ -26,8 +49,23 @@ def build_s3_filesystem(config: dict) -> ArrowFSWrapper:
         if config.get(source):
             options[target] = config[source]
     if config.get("endpoint_url"):
-        endpoint = urlsplit(config["endpoint_url"])
-        if endpoint.scheme not in {"http", "https"} or not endpoint.netloc:
-            raise UserFacingError("S3 endpoint must be an HTTP or HTTPS URL")
-        options.update(endpoint_override=endpoint.netloc + endpoint.path, scheme=endpoint.scheme)
-    return S3ArrowFS(S3FileSystem(**options))
+        endpoint_override, scheme = _endpoint_override(config["endpoint_url"])
+        options.update(endpoint_override=endpoint_override, scheme=scheme)
+    try:
+        return S3ArrowFS(S3FileSystem(**options))
+    except ValueError as exc:
+        # Arrow refuses a half-filled key pair with a bare ValueError. The
+        # loader and Test Connection both need a sentence the UI can show.
+        raise UserFacingError(str(exc)) from exc
+
+
+def credentials_for_s3_filesystem(bucket_url: str, credentials: dict):
+    """Credentials dlt can list with, without importing s3fs.
+
+    An ``s3://`` URL must be an Arrow filesystem: a credentials dict makes dlt
+    import s3fs, which is not installed. Any other bucket is a local path, and
+    pyarrow's S3 filesystem rejects one that starts with a separator.
+    """
+    if urlsplit(bucket_url).scheme == "s3":
+        return build_s3_filesystem(credentials)
+    return credentials or None

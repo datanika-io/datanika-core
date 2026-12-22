@@ -104,9 +104,8 @@ investigate, not an auto-page.
 |---|---|---|---|---|
 | **REST API — read** | `/api/v1/meta/*`, `/api/v1/connections`, `/api/v1/pipelines` GET | **200 ms** | 500 ms | k6 against staging at 50 rps sustained ⚠️ inherited, see callout |
 | **REST API — write** | `POST /api/v1/connections`, `POST /api/v1/pipelines` | **500 ms** | 1500 ms | k6 at 10 rps sustained ⚠️ inherited, see callout |
-| **Auth** | `/api/v1/auth/signup`, `/api/v1/auth/login` | **800 ms** | 2000 ms | k6 at 5 rps sustained (bcrypt is the floor) ⚠️ inherited, see callout |
 | **Agent API** | `/llms.txt`, `/api/v1/agent-guide.md`, `/api/v1/meta/agent-tiers` | **150 ms** | 400 ms | k6 at 20 rps sustained ⚠️ inherited, see callout |
-| **Health probes** | `/healthz`, `/readyz` | **50 ms** | 150 ms | blackbox_exporter every 15 s |
+| **Health probes** | `/healthz`, `/readyz` | **50 ms** | 150 ms | local request to the app process. External blackbox is availability, not this budget |
 | **Landing** | `/`, `/pricing`, `/docs` (static) | **300 ms TTFB** | 800 ms TTFB | k6 against `datanika.io` |
 | **WebSocket event** | Reflex event round-trip for a state update | **250 ms** | 700 ms | custom Playwright probe, not k6 |
 
@@ -148,12 +147,18 @@ investigate, not an auto-page.
 | Postgres connections in use | **< 70 %** of `pg_settings_max_connections` |
 | Disk free on `/opt/datanika` | **> 20 %** |
 
+App, Celery and Postgres CPU targets are cores. `rate(container_cpu_usage_seconds_total)` returns CPU-seconds per second, so **< 70 %** on the app container means under 0.7 of one core. It is not 70 percent of the host's vCPU.
+
 ## k6 scenarios QA should build first
 
 1. **`discovery_smoke.js`** — hammer `/api/v1/meta/*` at 20 rps for 2 min.
    Asserts p95 < 200 ms, error rate < 0.1 %.
-2. **`signup_flow.js`** — ramp 0 → 5 rps over 1 min on `/api/v1/auth/signup`
-   with unique emails per VU. Asserts p95 < 800 ms, bcrypt is the floor.
+2. **Do not build `signup_flow.js` against `/api/v1/auth/signup`.** That URL is
+   not served, so a latency target on it can neither be met nor violated.
+   Login and signup are `AuthState.login` and `AuthState.signup` over the
+   `/_event` WebSocket. That latency is the WebSocket event row and the
+   "Signup → first event" row. OAuth is `GET /api/auth/login/{provider}`, a
+   redirect, and it is not given a separate number here.
 3. **`pipeline_trigger.js`** — seed a pipeline via the e2e-seed fixture,
    hit `POST /api/v1/pipelines/{id}/run` at 10 rps for 2 min. Asserts
    p95 enqueue-latency < 500 ms and Celery queue depth stays < 50.

@@ -267,26 +267,47 @@ def run_transformation(
             session.close()
 
 
-@celery_app.task(bind=True, name="datanika.run_transformation", max_retries=60)
-def run_transformation_task(self, run_id: int, org_id: int, scheduled: bool = False):
+@celery_app.task(bind=True, name="datanika.run_transformation", max_retries=None)
+def run_transformation_task(
+    self,
+    run_id: int,
+    org_id: int,
+    scheduled: bool = False,
+    slot_attempts: int = 0,
+    dep_attempts: int = 0,
+):
     """Celery entry point for transformation execution."""
+    from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
     if scheduled:
         from datanika.models.dependency import NodeType
         from datanika.tasks.dependency_helpers import check_deps_or_retry
 
-        check_deps_or_retry(self, run_id, org_id, NodeType.TRANSFORMATION)
+        check_deps_or_retry(
+            self,
+            run_id,
+            org_id,
+            NodeType.TRANSFORMATION,
+            dep_attempts=dep_attempts,
+            retry_kwargs=wait_kwargs(
+                run_id=run_id,
+                org_id=org_id,
+                scheduled=scheduled,
+                slot_attempts=slot_attempts,
+                dep_attempts=dep_attempts,
+            ),
+        )
 
-    from datanika.services.concurrency_service import acquire, release
-
-    if not acquire(org_id):
-        raise self.retry(countdown=30, max_retries=60)
-    try:
-        run_transformation(run_id=run_id, org_id=org_id)
-    finally:
-        release(org_id)
     # core#1352: a run that ended FAILED must not end its task as a Celery SUCCESS. This covers a
     # dbt model that failed without raising only since core#1361: before that, such a run was
     # recorded SUCCESS, so this check had nothing to see.
-    from datanika.tasks.run_outcome import raise_if_run_failed
-
-    raise_if_run_failed(org_id, run_id, "transformation")
+    run_when_slot_available(
+        self,
+        kind="transformation",
+        body=lambda: run_transformation(run_id=run_id, org_id=org_id),
+        run_id=run_id,
+        org_id=org_id,
+        scheduled=scheduled,
+        slot_attempts=slot_attempts,
+        dep_attempts=dep_attempts,
+    )

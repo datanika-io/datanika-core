@@ -61,8 +61,9 @@ class TestCheckDepsOrRetry:
             check_deps_or_retry(mock_task, run.id, org.id, NodeType.UPLOAD, session=db_session)
 
         mock_task.retry.assert_called_once_with(
+            args=(),
             countdown=DEPENDENCY_RETRY_COUNTDOWN,
-            max_retries=DEPENDENCY_MAX_RETRIES,
+            kwargs={"dep_attempts": 1},
         )
 
     @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
@@ -80,6 +81,54 @@ class TestCheckDepsOrRetry:
         db_session.refresh(run)
         assert run.status == RunStatus.FAILED
         assert "not satisfied" in run.error_message
+
+    @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
+    def test_its_own_counter_fails_without_asking_celery(self, mock_check, db_session, org, run):
+        """Five dependency attempts are enough even when Celery would still retry."""
+        mock_check.return_value = DependencyCheckResult(
+            satisfied=False, unsatisfied_nodes=["upload:99"]
+        )
+        mock_task = MagicMock()
+
+        with pytest.raises(MaxRetriesExceededError):
+            check_deps_or_retry(
+                mock_task,
+                run.id,
+                org.id,
+                NodeType.UPLOAD,
+                session=db_session,
+                dep_attempts=DEPENDENCY_MAX_RETRIES,
+            )
+
+        mock_task.retry.assert_not_called()
+        db_session.refresh(run)
+        assert run.status == RunStatus.FAILED
+        assert "after 5 retries" in run.error_message
+
+    @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
+    def test_a_retry_keeps_the_slot_counter(self, mock_check, db_session, org, run):
+        mock_check.return_value = DependencyCheckResult(
+            satisfied=False, unsatisfied_nodes=["upload:99"]
+        )
+        mock_task = MagicMock()
+        mock_task.retry.side_effect = Retry()
+
+        with pytest.raises(Retry):
+            check_deps_or_retry(
+                mock_task,
+                run.id,
+                org.id,
+                NodeType.UPLOAD,
+                session=db_session,
+                dep_attempts=1,
+                retry_kwargs={"run_id": run.id, "slot_attempts": 4, "dep_attempts": 1},
+            )
+
+        mock_task.retry.assert_called_once_with(
+            args=(),
+            countdown=DEPENDENCY_RETRY_COUNTDOWN,
+            kwargs={"run_id": run.id, "slot_attempts": 4, "dep_attempts": 2},
+        )
 
     @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
     def test_nonexistent_run_returns(self, mock_check, db_session, org):

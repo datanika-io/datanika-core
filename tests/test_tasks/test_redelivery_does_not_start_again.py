@@ -69,7 +69,7 @@ def world(db_session, monkeypatch):
 @pytest.mark.parametrize(("body", "task", "node_type"), BODIES)
 @pytest.mark.parametrize(
     "status",
-    [RunStatus.RUNNING, RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED],
+    [RunStatus.RUNNING, RunStatus.SUCCESS, RunStatus.FAILED],
 )
 def test_a_second_delivery_does_not_start_or_fail_the_run(
     body, task, node_type, status, world, db_session, monkeypatch, caplog
@@ -104,6 +104,42 @@ def test_a_second_delivery_does_not_start_or_fail_the_run(
     assert run.finished_at == finished_at
     assert run.error_message is None
     assert "does nothing" in caplog.text
+
+
+def test_a_queued_cancel_is_recorded_when_only_the_task_runs(world, db_session):
+    """The task used to acknowledge a cancel and skip the preflight record."""
+    org, run = world(NodeType.UPLOAD, RunStatus.CANCELLED)
+    result = run_upload_task.apply(
+        kwargs={"run_id": run.id, "org_id": org.id, "scheduled": True, "slot_attempts": 60}
+    )
+    db_session.refresh(run)
+    assert result.state == "SUCCESS"
+    assert run.status == RunStatus.CANCELLED
+    assert run.rows_loaded == 0
+    assert run.started_at is None
+    assert "before it started" in (run.logs or "")
+    assert run.error_message is None
+
+
+def test_a_cancel_landing_after_the_preflight_check_is_recorded(world, db_session, monkeypatch):
+    from datanika.tasks import upload_tasks
+
+    org, run = world(NodeType.UPLOAD, RunStatus.PENDING)
+    real = upload_tasks.execution_service.skip_if_cancelled
+
+    def cancel_once(session, org_id, run_id):
+        run.status = RunStatus.CANCELLED
+        session.flush()
+        monkeypatch.setattr(upload_tasks.execution_service, "skip_if_cancelled", real)
+        return False
+
+    monkeypatch.setattr(upload_tasks.execution_service, "skip_if_cancelled", cancel_once)
+    run_upload(run.id, org.id, session=db_session)
+    db_session.refresh(run)
+    assert run.status == RunStatus.CANCELLED
+    assert run.rows_loaded == 0
+    assert "before it started" in (run.logs or "")
+    assert run.started_at is None
 
 
 def test_a_pending_run_still_reaches_the_body(world, db_session, monkeypatch):

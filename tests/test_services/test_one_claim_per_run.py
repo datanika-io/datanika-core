@@ -141,6 +141,48 @@ def test_a_stopped_heartbeat_fails_the_run_and_the_node_can_start_again(svc, db_
     assert svc.start_run(db_session, org.id, nxt.id).status == RunStatus.RUNNING
 
 
+def test_a_finish_landing_after_the_sweep_reads_is_not_overwritten(svc, db_session, org, monkeypatch):
+    """The sweep's later write must not fail a run that reached success in the gap."""
+    from sqlalchemy import event
+
+    from datanika.services.maintenance_service import reap_runs_whose_heartbeat_stopped
+
+    run = svc.create_run(db_session, org.id, NodeType.PIPELINE, 11)
+    svc.start_run(db_session, org.id, run.id)
+    run.heartbeat_at = datetime.now(UTC) - timedelta(minutes=10)
+    db_session.flush()
+    announced: list[str] = []
+    finished = {"done": False}
+
+    def worker_finishes(conn, cursor, statement, parameters, context, executemany):
+        if finished["done"]:
+            return
+        text = statement.lstrip().lower()
+        if "heartbeat_at" not in text or not text.startswith("select"):
+            return
+        finished["done"] = True
+        run.status = RunStatus.SUCCESS
+        run.rows_loaded = 4
+        run.logs = "loaded"
+        db_session.flush()
+
+    monkeypatch.setattr(
+        "datanika.hooks.announce", lambda event, **_kwargs: announced.append(event)
+    )
+    event.listen(db_session.connection(), "after_cursor_execute", worker_finishes)
+    try:
+        reaped = reap_runs_whose_heartbeat_stopped(db_session)
+    finally:
+        event.remove(db_session.connection(), "after_cursor_execute", worker_finishes)
+
+    db_session.refresh(run)
+    assert finished["done"] is True
+    assert reaped == 0
+    assert run.status == RunStatus.SUCCESS
+    assert run.rows_loaded == 4
+    assert "run.failed" not in announced
+
+
 def test_a_live_heartbeat_is_not_swept_including_after_a_touch(svc, db_session, org):
     from datanika.services.maintenance_service import reap_runs_whose_heartbeat_stopped
 

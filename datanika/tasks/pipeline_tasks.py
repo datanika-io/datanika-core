@@ -231,15 +231,15 @@ def run_pipeline(
         # core#1764. Claim before the quota gate and before the pipeline row is
         # loaded. A redelivery must not fail this run, and a missing pipeline is
         # not an error on that path.
+        from datanika.tasks.delivery import leave_without_starting
+
         run = get_org_run(session, org_id, run_id)
         if run is None or run.status != RunStatus.PENDING:
-            state = "missing" if run is None else run.status.value
-            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            leave_without_starting(session, org_id, run_id, run, own_session=own_session)
             return
         started = execution_service.start_run(session, org_id, run_id)
         if started is None or started.status != RunStatus.RUNNING:
-            state = "missing" if started is None else started.status.value
-            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            leave_without_starting(session, org_id, run_id, started, own_session=own_session)
             return
 
         # Quota only after this delivery owns the claim.

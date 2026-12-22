@@ -1,0 +1,64 @@
+name: SQL Server dlt proof
+
+# Optional. Not a pull-request check and not a required status.
+# One load out of SQL Server and one load into SQL Server on the pinned dlt.
+# Dispatch it by hand. Local Docker stays off. Snowflake is not this workflow.
+
+on:
+  workflow_dispatch:
+  # This branch only, so the proof runs once. A pull request and a push to dev do not.
+  push:
+    branches:
+      - 1726-mssql-gha
+
+jobs:
+  mssql-dlt-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_PID: Developer
+          # Exists only inside this job. The container is discarded with the runner.
+          MSSQL_SA_PASSWORD: Qa1726-mssql-job-only!
+        ports:
+          - 1433:1433
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v8.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install FreeTDS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unixodbc tdsodbc
+          odbcinst -q -d | grep -x '\[FreeTDS\]'
+
+      - name: Install the pinned project
+        run: uv sync --frozen
+
+      - name: Empty destination is not a pass
+        id: empty
+        continue-on-error: true
+        env:
+          MSSQL_SA_PASSWORD: Qa1726-mssql-job-only!
+        run: uv run python scripts/qa_mssql_dlt_proof.py --check-empty
+
+      - name: The empty check must have failed
+        run: |
+          if [ "${{ steps.empty.outcome }}" != "failure" ]; then
+            echo "the empty destination was treated as a pass"
+            exit 1
+          fi
+          echo "empty destination outcome=failure"
+
+      - name: Load from SQL Server and back into SQL Server
+        env:
+          MSSQL_SA_PASSWORD: Qa1726-mssql-job-only!
+        run: uv run python scripts/qa_mssql_dlt_proof.py

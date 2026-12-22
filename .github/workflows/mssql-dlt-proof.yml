@@ -48,12 +48,17 @@ jobs:
         continue-on-error: true
         env:
           MSSQL_SA_PASSWORD: Qa1726-mssql-job-only!
-        run: uv run python scripts/qa_mssql_dlt_proof.py --check-empty
-
-      - name: The empty check must have failed
         run: |
-          if [ "${{ steps.empty.outcome }}" != "failure" ]; then
-            echo "the empty destination was treated as a pass"
+          set +e
+          uv run python scripts/qa_mssql_dlt_proof.py --check-empty > empty-proof.txt 2>&1
+          code=$?
+          cat empty-proof.txt
+          exit "$code"
+
+      - name: The empty check must have refused an empty table
+        run: |
+          if ! grep -F "destination rows [] are not ['qa-1726-marker']" empty-proof.txt; then
+            echo "the empty check did not refuse an empty destination"
             exit 1
           fi
           echo "empty destination outcome=failure"

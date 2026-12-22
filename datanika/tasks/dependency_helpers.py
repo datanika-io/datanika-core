@@ -20,6 +20,8 @@ def check_deps_or_retry(
     org_id: int,
     node_type: NodeType,
     session=None,
+    dep_attempts: int = 0,
+    retry_kwargs: dict | None = None,
 ) -> None:
     """Check upstream dependencies; retry the Celery task if unsatisfied.
 
@@ -48,24 +50,35 @@ def check_deps_or_retry(
             return
 
         unsatisfied_str = ", ".join(result.unsatisfied_nodes)
+        error_msg = (
+            f"Upstream dependencies not satisfied after "
+            f"{DEPENDENCY_MAX_RETRIES} retries: {unsatisfied_str}"
+        )
+        # ``dep_attempts`` is this wait's own budget. Celery's ``request.retries``
+        # is also incremented by the slot wait, so it must not decide this one.
+        if dep_attempts >= DEPENDENCY_MAX_RETRIES:
+            ExecutionService().fail_run(
+                session, org_id, run_id, error_message=error_msg, logs=error_msg
+            )
+            if own_session:
+                session.commit()
+            raise MaxRetriesExceededError()
+
         logger.info(
             "Run %d: upstream dependencies not satisfied (%s), retrying...",
             run_id,
             unsatisfied_str,
         )
-
+        kwargs = dict(retry_kwargs or {})
+        kwargs["dep_attempts"] = dep_attempts + 1
         try:
-            raise task.retry(
-                countdown=DEPENDENCY_RETRY_COUNTDOWN,
-                max_retries=DEPENDENCY_MAX_RETRIES,
-            )
+            # args=() drops the positional pair. A retry that keeps them and also
+            # sends run_id as a keyword raises TypeError and the run stays pending.
+            raise task.retry(args=(), countdown=DEPENDENCY_RETRY_COUNTDOWN, kwargs=kwargs)
         except MaxRetriesExceededError:
-            error_msg = (
-                f"Upstream dependencies not satisfied after "
-                f"{DEPENDENCY_MAX_RETRIES} retries: {unsatisfied_str}"
+            ExecutionService().fail_run(
+                session, org_id, run_id, error_message=error_msg, logs=error_msg
             )
-            exec_svc = ExecutionService()
-            exec_svc.fail_run(session, org_id, run_id, error_message=error_msg, logs=error_msg)
             if own_session:
                 session.commit()
             raise

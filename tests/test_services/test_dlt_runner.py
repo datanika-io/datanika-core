@@ -435,8 +435,9 @@ class TestBuildFileSource:
         kwargs = mock_fs.call_args[1]
         assert kwargs["file_glob"] == "*.parquet"
 
+    @patch("datanika.services.s3_arrow.S3FileSystem")
     @patch("datanika.services.dlt_runner.filesystem")
-    def test_s3_source_passes_credentials(self, mock_fs, svc):
+    def test_s3_source_passes_credentials(self, mock_fs, arrow, svc):
         mock_fs.return_value = _fake_lister()
         config = {
             "aws_access_key_id": "AKID",
@@ -451,7 +452,9 @@ class TestBuildFileSource:
         kwargs = mock_fs.call_args[1]
         assert kwargs["bucket_url"] == "s3://my-bucket"
         assert kwargs["file_glob"] == "*.csv"
-        assert kwargs["credentials"]["aws_access_key_id"] == "AKID"
+        # A dict here is what makes dlt import s3fs. The keys have to reach Arrow.
+        arrow.assert_called_once_with(access_key="AKID", secret_key="secret", region="us-east-1")
+        assert kwargs["credentials"].fs is arrow.return_value
 
     @patch("datanika.services.dlt_runner.filesystem")
     def test_custom_file_glob_overrides_default(self, mock_fs, svc):

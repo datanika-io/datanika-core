@@ -73,7 +73,12 @@ scrape_configs:
       - targets:
           - https://datanika.io/sitemap-index.xml
           - https://datanika.io/
+          # core#897 defect 3. Canonical 200s; the bare paths redirect.
+          - https://datanika.io/pricing/
+          - https://datanika.io/docs/
           - https://app.datanika.io/healthz
+          # core#897 defect 2. Distinct from /healthz; the scored query is unchanged.
+          - https://app.datanika.io/readyz
           - https://app.datanika.io/
           - https://plausible.datanika.io/login
     relabel_configs:

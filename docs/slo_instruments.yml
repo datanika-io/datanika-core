@@ -130,8 +130,8 @@ slos:
          that budget, so blocked_by stops it being scored. The request
          histogram skips /healthz and /readyz, so there is no local latency
          series yet."
-      - "/readyz is in the SLI's name and is probed by nothing. Only /healthz is
-         a blackbox target."
+      - "/readyz is a blackbox target at https://app.datanika.io/readyz
+         (core#897). The queries above still score only /healthz."
 
   service-level-indicators-landing-pricing-docs-static:
     status: measured
@@ -148,8 +148,8 @@ slos:
          TTFB (it includes the transfer phase). A PASS is therefore sound; a FAIL
          would need re-checking against the resolve+connect+tls+processing phases
          before being believed."
-      - "Only `/` is probed. /pricing and /docs are named in the SLI and are
-         blackbox targets of nothing."
+      - "/pricing/ and /docs/ are blackbox targets (core#897). The queries
+         above still score only https://datanika.io/."
 
   service-level-indicators-websocket-event-reflex-event-round-trip-for-a-state-update:
     status: unmeasured

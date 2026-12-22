@@ -168,9 +168,7 @@ def test_a_finish_landing_after_the_sweep_reads_is_not_overwritten(
         run.logs = "loaded"
         db_session.flush()
 
-    monkeypatch.setattr(
-        "datanika.hooks.announce", lambda event, **_kwargs: announced.append(event)
-    )
+    monkeypatch.setattr("datanika.hooks.announce", lambda event, **_kwargs: announced.append(event))
     event.listen(db_session.connection(), "after_cursor_execute", worker_finishes)
     try:
         reaped = reap_runs_whose_heartbeat_stopped(db_session)

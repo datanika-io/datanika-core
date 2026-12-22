@@ -44,9 +44,9 @@ SAMPLE_EVERY_S = 5
 
 BROKER = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
 
-from celery import Celery  # noqa: E402
+from celery import Celery  # type: ignore[import-untyped]  # noqa: E402
 from celery import __version__ as celery_version  # noqa: E402
-from kombu import __version__ as kombu_version  # noqa: E402
+from kombu import __version__ as kombu_version  # type: ignore[import-untyped]  # noqa: E402
 from redis import Redis  # noqa: E402
 from redis import __version__ as redis_version  # noqa: E402
 
@@ -64,6 +64,13 @@ def _client() -> Redis:
     return Redis.from_url(BROKER)
 
 
+def _as_int(value: object) -> int:
+    """Redis answers int, bytes or str. Reject anything else, including a coroutine."""
+    if isinstance(value, bool) or not isinstance(value, int | bytes | str):
+        raise TypeError(f"redis counter was {type(value).__name__}")
+    return int(value)
+
+
 @app.task(name="probe.control")
 def control() -> None:
     _client().incr("probe:control")
@@ -71,8 +78,16 @@ def control() -> None:
 
 @app.task(name="probe.long")
 def long_task() -> None:
-    _client().incr("probe:long")
-    time.sleep(LONG_SLEEP_S)
+    """Count every delivery. Only the claim winner does the long sleep.
+
+    The broker can still deliver the message twice. ``probe:engine`` counts
+    the one start that would call the engine. The second delivery returns.
+    """
+    client = _client()
+    _as_int(client.incr("probe:long"))
+    if client.set("probe:claim", b"1", nx=True) is True:
+        client.incr("probe:engine")
+        time.sleep(LONG_SLEEP_S)
 
 
 def _versions_ok() -> bool:
@@ -105,16 +120,17 @@ def _queue_len(client: Redis) -> int:
     total = 0
     for key in client.scan_iter(match="celery*"):
         if client.type(key) == b"list":
-            total += int(client.llen(key))
+            total += _as_int(client.llen(key))
     return total
 
 
 def _sample(client: Redis, started: float) -> dict[str, int | float]:
     return {
         "t": round(time.monotonic() - started, 1),
-        "control": int(client.get("probe:control") or 0),
-        "long": int(client.get("probe:long") or 0),
-        "unacked": int(client.zcard("unacked_index")),
+        "control": _as_int(client.get("probe:control") or 0),
+        "long": _as_int(client.get("probe:long") or 0),
+        "engine": _as_int(client.get("probe:engine") or 0),
+        "unacked": _as_int(client.zcard("unacked_index")),
         "queued": _queue_len(client),
     }
 
@@ -228,13 +244,19 @@ def main() -> int:
 
     control_n = int(final["control"])
     long_n = int(final["long"])
+    engine_n = int(final["engine"])
     received = log_path.read_text(encoding="utf-8", errors="replace").count("Received task")
     print(f"PROBE control_executions={control_n}", flush=True)
     print(f"PROBE long_executions={long_n}", flush=True)
+    print(f"PROBE engine_executions={engine_n}", flush=True)
     print(f"PROBE received_task_lines={received}", flush=True)
     print("PROBE samples " + json.dumps(samples), flush=True)
-    if control_n != 1 or long_n < 1:
-        print("PROBE harness broken: control must be 1 and the long task must start", flush=True)
+    if control_n != 1 or long_n < 1 or engine_n != 1:
+        print(
+            "PROBE harness broken: control must be 1, the long task must start, "
+            "and exactly one delivery wins the claim",
+            flush=True,
+        )
         print(_tail(log_path), flush=True)
         return 1
     reproduced = "yes" if long_n >= 2 else "no"

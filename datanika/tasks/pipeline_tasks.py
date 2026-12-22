@@ -11,6 +11,7 @@ from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection
 from datanika.models.dependency import NodeType
 from datanika.models.pipeline import DbtCommand, Pipeline, PipelineStatus
+from datanika.models.run import RunStatus
 from datanika.models.transformation import Transformation
 from datanika.models.user import Organization
 from datanika.services.catalog_service import CatalogService
@@ -218,12 +219,8 @@ def run_pipeline(
 
         session = get_sync_session()
 
-    if encryption is None:
-        from datanika.config import settings
-
-        encryption = EncryptionService(settings.credential_encryption_key)
-
     held_secrets = None
+    beating = None
     try:
         # core#657 §7 2a, the pre-flight checkpoint — before the quota gate (see run_upload).
         if execution_service.skip_if_cancelled(session, org_id, run_id):
@@ -231,14 +228,27 @@ def run_pipeline(
                 session.commit()
             return
 
-        # Check run quota before starting (cloud plugin may block).
-        # Load the pipeline first so we can pass a cheap prediction
+        # core#1764. Claim before the quota gate and before the pipeline row is
+        # loaded. A redelivery must not fail this run, and a missing pipeline is
+        # not an error on that path.
+        run = get_org_run(session, org_id, run_id)
+        if run is None or run.status != RunStatus.PENDING:
+            state = "missing" if run is None else run.status.value
+            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            return
+        started = execution_service.start_run(session, org_id, run_id)
+        if started is None or started.status != RunStatus.RUNNING:
+            state = "missing" if started is None else started.status.value
+            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            return
+
+        # Quota only after this delivery owns the claim.
+        # Load the pipeline so we can pass a cheap prediction
         # (Path A in datanika-cloud/docs/billing_contract.md). Falls
         # back to Path B (predicted_runs=None) for fan-out / custom
         # selectors where the static model list under-counts.
         from datanika.hooks import emit as _emit_hook
 
-        run = get_org_run(session, org_id, run_id)
         pipeline = session.execute(
             select(Pipeline).where(Pipeline.id == run.target_id, Pipeline.org_id == org_id)
         ).scalar_one()
@@ -255,8 +265,6 @@ def run_pipeline(
             org_id=org_id,
             predicted_runs=predicted,
         )
-
-        execution_service.start_run(session, org_id, run_id)
         if own_session:
             session.commit()
 
@@ -266,6 +274,10 @@ def run_pipeline(
                 f"Destination connection {pipeline.destination_connection_id} is not "
                 f"available to org {org_id}"
             )
+        if encryption is None:
+            from datanika.config import settings
+
+            encryption = EncryptionService(settings.credential_encryption_key)
         dst_config = encryption.decrypt(dst_conn.config_encrypted)
         # core#1460: from here on, nothing this run stores carries the connection's secrets.
         held_secrets = hold_run_secrets(dst_config)
@@ -300,6 +312,13 @@ def run_pipeline(
             if own_session:
                 session.commit()
             return
+
+        # core#1764. The tick uses its own session, so one long dbt call does not
+        # freeze the heartbeat the sweep reads.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
 
         # Execute dbt command
         result = dbt_svc.run_command(
@@ -401,6 +420,8 @@ def run_pipeline(
             )
 
     finally:
+        if beating is not None:
+            beating.__exit__(None, None, None)
         # core#1460: stop redacting with this run's connection secrets once nothing more is stored.
         if held_secrets is not None:
             release_run_secrets(held_secrets)
@@ -418,7 +439,11 @@ def run_pipeline_task(
     dep_attempts: int = 0,
 ):
     """Celery entry point for dbt pipeline execution."""
+    from datanika.tasks.delivery import duplicate_delivery
     from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
+    if duplicate_delivery(org_id, run_id):
+        return
 
     if scheduled:
         from datanika.tasks.dependency_helpers import check_deps_or_retry

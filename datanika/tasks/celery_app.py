@@ -59,6 +59,13 @@ celery_app.conf.beat_schedule = {
         "task": "datanika.billing_tick",
         "schedule": 3600.0,  # every hour
     },
+    # core#1764. The hourly sweep is too slow for a dead worker: a running row
+    # blocks the node's later automatic starts until it ends. Five missed
+    # one-minute heartbeats is the staleness rule; this tick is what notices.
+    "reap-dead-heartbeats": {
+        "task": "datanika.reap_dead_heartbeats",
+        "schedule": 60.0,
+    },
 }
 
 # --- Cloud plugin hooks in the worker process (core#772) ---------------------

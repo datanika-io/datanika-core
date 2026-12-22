@@ -191,6 +191,11 @@ def _stop(proc: subprocess.Popen[str]) -> None:
         proc.wait(timeout=10)
 
 
+def observation_deadline(ready_mono: float) -> float:
+    """Second restore is ~110s after the consumer is up, not after this process started."""
+    return ready_mono + SECOND_WINDOW_S
+
+
 def main() -> int:
     if not _versions_ok():
         print(
@@ -218,11 +223,12 @@ def main() -> int:
             print("PROBE harness broken: worker did not become ready", flush=True)
             print(_tail(log_path), flush=True)
             return 1
-        ready_at = round(time.monotonic() - started, 1)
+        ready_mono = time.monotonic()
+        ready_at = round(ready_mono - started, 1)
         print(f"PROBE worker_ready_s={ready_at}", flush=True)
         control.delay()
         long_task.delay()
-        deadline = started + SECOND_WINDOW_S
+        deadline = observation_deadline(ready_mono)
         next_sample = time.monotonic()
         while time.monotonic() < deadline:
             if proc.poll() is not None:

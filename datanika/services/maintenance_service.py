@@ -23,7 +23,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from datanika.models.run import NON_TERMINAL_RUN_STATUSES, Run, RunStatus
@@ -168,18 +168,53 @@ def reap_runs_whose_heartbeat_stopped(
             Run.deleted_at.is_(None),
         )
     ).all()
-    from datanika.services.execution_service import ExecutionService
-
-    svc = ExecutionService()
+    # The SELECT and the write are not one statement. A run can finish in that
+    # gap, and fail_run would then rewrite SUCCESS because it only refuses a
+    # cancel. Claim the row with the same predicate, and announce only that claim.
+    claimed = 0
+    logs = bound_run_logs(WORKER_STOPPED)
     for run_id, org_id in stuck:
-        svc.fail_run(
-            session,
-            org_id,
-            run_id,
-            error_message=WORKER_STOPPED,
-            logs=WORKER_STOPPED,
+        result = session.execute(
+            update(Run)
+            .where(
+                Run.id == run_id,
+                Run.org_id == org_id,
+                Run.status == RunStatus.RUNNING,
+                Run.heartbeat_at.is_not(None),
+                Run.heartbeat_at < cutoff,
+                Run.deleted_at.is_(None),
+            )
+            .values(
+                status=RunStatus.FAILED,
+                finished_at=datetime.now(UTC),
+                error_message=WORKER_STOPPED,
+                logs=logs,
+                updated_at=datetime.now(UTC),
+            )
+            .execution_options(synchronize_session=False)
         )
-    return len(stuck)
+        if result.rowcount != 1:
+            continue
+        claimed += 1
+        run = session.get(Run, run_id)
+        if run is None:
+            continue
+        session.refresh(run)
+        from datanika.hooks import announce
+        from datanika.services.downstream_starter import note_terminal_run
+
+        note_terminal_run(session, run)
+        announce(
+            "run.failed",
+            session=session,
+            org_id=run.org_id,
+            run_id=run.id,
+            status=RunStatus.FAILED.value,
+            error_message=WORKER_STOPPED,
+            target_type=getattr(run.target_type, "value", run.target_type),
+            target_id=run.target_id,
+        )
+    return claimed
 
 
 def _extract_run_id(dirname: str) -> int | None:

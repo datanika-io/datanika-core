@@ -179,10 +179,12 @@ def run_upload(
         # core#1764. A redelivery is not pending. Return before the quota gate and
         # before the upload is loaded, so a refusal cannot fail the run that is
         # already working and a missing upload row is not an error on this path.
+        # A cancel that landed before the engine still records that fact.
+        from datanika.tasks.delivery import leave_without_starting
+
         run = get_org_run(session, org_id, run_id)
         if run is None or run.status != RunStatus.PENDING:
-            state = "missing" if run is None else run.status.value
-            logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+            leave_without_starting(session, org_id, run_id, run, own_session=own_session)
             return
 
         upload = session.execute(
@@ -218,13 +220,12 @@ def run_upload(
                     session.commit()
                 return
             if not claim.proceed:
-                logger.info("Run %s is %s; this delivery does nothing", run_id, run.status.value)
+                leave_without_starting(session, org_id, run_id, run, own_session=own_session)
                 return
         else:
             started = execution_service.start_run(session, org_id, run_id)
             if started is None or started.status != RunStatus.RUNNING:
-                state = "missing" if started is None else started.status.value
-                logger.info("Run %s is %s; this delivery does nothing", run_id, state)
+                leave_without_starting(session, org_id, run_id, started, own_session=own_session)
                 return
 
         # Quota only after this delivery owns the claim. A second delivery whose

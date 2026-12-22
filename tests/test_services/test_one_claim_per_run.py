@@ -141,7 +141,9 @@ def test_a_stopped_heartbeat_fails_the_run_and_the_node_can_start_again(svc, db_
     assert svc.start_run(db_session, org.id, nxt.id).status == RunStatus.RUNNING
 
 
-def test_a_finish_landing_after_the_sweep_reads_is_not_overwritten(svc, db_session, org, monkeypatch):
+def test_a_finish_landing_after_the_sweep_reads_is_not_overwritten(
+    svc, db_session, org, monkeypatch
+):
     """The sweep's later write must not fail a run that reached success in the gap."""
     from sqlalchemy import event
 

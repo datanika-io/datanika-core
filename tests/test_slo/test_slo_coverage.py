@@ -399,16 +399,20 @@ def test_unmeasured_set_matches_the_baseline_exactly(registry):
 #: mechanism — the next measured-broken instrument needs this ratchet, and an empty baseline is
 #: the assertion that there is not one today. Deleting it would remove the protection along with
 #: the instance.
-BLOCKED_BASELINE: set[str] = set()
+# core#897 defect 1. The health latency budget is the local process. The series
+# below is probe_duration_seconds through Cloudflare, so it is not scored.
+BLOCKED_BASELINE: set[str] = {
+    "service-level-indicators-health-probes-healthz-readyz",
+}
 
 
 def test_blocked_set_matches_the_baseline_exactly(registry):
-    """Same ratchet for SLOs wired to instruments we know are broken.
+    """Same ratchet for SLOs whose series must not be scored.
 
-    Now asserts the set is **empty**: core#895 is fixed, so an entry reappearing here means
-    either a new measured-broken instrument (add it to the baseline with the issue) or a
-    `blocked_by` left behind by a fix that unblocked only some of its entries — which is
-    exactly how five of six came to be guarded and the sixth did not.
+    core#895 is fixed. core#897 blocks the health latency row: the series is
+    the edge probe, and the 50 ms budget is the local process. A new name here
+    is either a new unscored instrument (add it, with the issue) or a
+    `blocked_by` left behind after the reason went away.
     """
     actual = {k for k, v in registry.items() if v.get("blocked_by")}
     assert actual == BLOCKED_BASELINE, (
@@ -575,7 +579,7 @@ def test_control_a_deleted_slo_is_caught(real_copies):
     assert marker in text, "the anchor row moved; this control is testing nothing"
     doc.write_text(text.replace(marker + "\n", ""), encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="parsed only 24 SLOs"):
+    with pytest.raises(RuntimeError, match="parsed only 23 SLOs"):
         parse_slo_doc(doc)
 
 
@@ -603,7 +607,9 @@ def test_render_names_every_state(rows, registry, capsys):
     text = render(evaluate(rows, registry, None))
     assert "NO_VERDICT" in text
     assert "is not a pass" in text, "the report must say plainly that NO_VERDICT is not a pass"
-    assert "Commitments in document: 32" in text, (
+    # 30 = 32 minus the two Auth API targets removed in core#897 (defect 8).
+    # That URL is not served, so those commitments are gone, not retargeted.
+    assert "Commitments in document: 30" in text, (
         "the report must print the total; got:\n" + text[-400:]
     )
 

@@ -86,40 +86,6 @@ slos:
         status=~"2.."}[30d]))
     min_samples: 50
 
-  service-level-indicators-auth-api-v1-auth-signup-api-v1-auth-login:
-    status: measured
-    source: app
-    queries:
-      p95: >-
-        histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{
-          path=~"/api/v1/auth/.*"}[30d])))
-      p99: >-
-        histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{
-          path=~"/api/v1/auth/.*"}[30d])))
-    samples_query: 'sum(increase(http_requests_total{path=~"/api/v1/auth/.*"}[30d]))'
-    min_samples: 20
-    notes:
-      - "🚨 NOT 'may be' unreachable - MEASURED unreachable, 2026-09-02. There is
-         no /api/v1/auth/* route anywhere in the application. The whole
-         /api/v1 route table is connections, uploads, pipelines,
-         transformations, schedules, runs, catalog, notifications, meta/* and
-         agent-guide.md; the only auth route is /api/auth/login/{provider}
-         (OAuth, no `v1`), and the product's own signup and login are Reflex
-         state handlers (AuthState.login / AuthState.signup) reached over the
-         `/_event` WebSocket, which the ASGI middleware skips by construction."
-      - "⚠️ CONSEQUENCE, and it is the reason this note is emphatic: these two
-         commitments report NO_VERDICT as 'only 0 samples, need >= 20', which is
-         the one reason that reads as 'be patient, we have no users yet'. No
-         number of real users will ever put a sample here. It is a document
-         defect (core#897) wearing an insufficient-samples costume.
-         Deliberately NOT reclassified to `unmeasured` here: whether this SLI
-         stands, is restated against the WebSocket surface, or is deleted is the
-         document's call, and this file records observations rather than
-         choosing an interpretation."
-      - "The same document's k6 scenario 2 (`signup_flow.js`) is written against
-         /api/v1/auth/signup. Built as written it would 404 every request and
-         report an excellent p95."
-
   service-level-indicators-agent-api-llms-txt-api-v1-agent-guide-md-api-v1-meta-agent-tiers:
     status: measured
     source: app
@@ -143,6 +109,9 @@ slos:
   service-level-indicators-health-probes-healthz-readyz:
     status: measured
     source: blackbox
+    # The series below is the edge path. The 50 ms budget is local, so the
+    # number is shown and not scored (core#897).
+    blocked_by: "core#897: probe_duration_seconds is the path through Cloudflare; the 50 ms budget is the local process"
     queries:
       p95: >-
         quantile_over_time(0.95,
@@ -156,10 +125,11 @@ slos:
     notes:
       - "Single-process exporter, 15s interval, ~40,300 samples per 7d. This is
          the most trustworthy instrument in the file."
-      - "MISMATCH between target and instrument: the document derived 50 ms from
-         a LOCAL probe ('/healthz in ~5 ms'), but the instrument it names probes
-         https://app.datanika.io/healthz — through Cloudflare, then Apache, then
-         the app. The two measure different paths. See core#897."
+      - "Decision core#897: keep 50 ms / 150 ms for a local request to the app
+         process. This series is external blackbox and is availability, not
+         that budget, so blocked_by stops it being scored. The request
+         histogram skips /healthz and /readyz, so there is no local latency
+         series yet."
       - "/readyz is in the SLI's name and is probed by nothing. Only /healthz is
          a blackbox target."
 
@@ -391,10 +361,10 @@ slos:
       - "The (-b)? is load-bearing. core#622 was an alert rule whose selector
          omitted it, so it watched nothing for the 719 of 720 hours that green
          was serving."
-      - "AMBIGUOUS DENOMINATOR: rate() yields cores-used, so this is a fraction
-         of ONE core, while the box has 4 vCPU. Both readings pass by two orders
-         of magnitude today, so the ambiguity is recorded rather than resolved.
-         See core#897."
+      - "Decision core#897: 70 percent means 0.7 of one core, which is what
+         rate(container_cpu_usage_seconds_total) returns. It is not 70 percent
+         of the host. The same reading applies to the Celery and Postgres CPU
+         rows, whose queries are the same function."
 
   saturation-slos-celery-worker-cpu:
     status: measured

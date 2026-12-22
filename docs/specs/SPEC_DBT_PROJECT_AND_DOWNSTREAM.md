@@ -2,8 +2,8 @@
 
 > **Status:** contract. This pull request does not implement it.
 > **Owner:** Product. **Engineering is who it binds.**
-> **Issue:** [core#1669](https://github.com/datanika-io/datanika-core/issues/1669).
-> **Measured on** core `origin/dev` `05fe308e3410cd1cfa7bfba231819251ad0bf2aa` (2026-11-12). Both claims in the issue still hold on that commit. The decisions below are made against that tree.
+> **Issue:** [core#1669](https://github.com/datanika-io/datanika-core/issues/1669). The wait section is [core#1765](https://github.com/datanika-io/datanika-core/issues/1765) part A.
+> **Measured on** core `origin/dev` `05fe308e3410cd1cfa7bfba231819251ad0bf2aa` (2026-11-12). Both claims in that issue still hold on that commit. The project-document decisions are made against that tree. The wait paragraph was re-read on 2026-12-23 at `da6fac071213fa4f72acd5bf3d37e0597cf772fd`: `DEPENDENCY_RETRY_COUNTDOWN` is 60, `DEPENDENCY_MAX_RETRIES` is 5, and an unsatisfied node is stored as `{upstream_type}:{upstream_id}`. The wait decision is made against that re-read.
 
 ---
 
@@ -76,26 +76,184 @@ This document does not create dependency edges, and it does not parse `ref()`. E
 
 A run that reaches `SUCCESS` considers each **direct** downstream from `get_downstream`. A self-edge starts nothing. A later hop starts when that downstream itself succeeds.
 
-**A node with an active schedule starts only from that schedule.** Upstream success enqueues nothing for it and arms no follow-up. The cron remains the start. `check_upstream_dependencies` still gates that cron run: every upstream edge that has a timeframe needs a `SUCCESS` inside the window. An edge with no timeframe stays metadata-only and still does not block the cron run. The same edge does count as a downstream when the node has no active schedule.
+**A node with an active schedule starts only from that schedule.** Upstream success enqueues nothing for it and arms no follow-up. The cron remains the start. `check_upstream_dependencies` still gates that cron run. How long that gate waits, and when an edge with no timeframe holds the run, is the wait section below. The same edge does count as a downstream when the node has no active schedule.
 
 An active schedule is a `schedules` row for that org, `target_type`, and `target_id` with `is_active` true and `deleted_at` null. One such row is enough. Two active schedules on one node already fire twice; this spec leaves that pair alone, and upstream success still enqueues nothing.
 
-A cron run that exhausts the current wait (60 seconds, five retries) fails. The model does not start early. The next cron fire is the next attempt. Upstream success is not a substitute attempt.
+A cron run that exhausts the wait below fails. The model does not start early. The next cron fire is the next attempt. Upstream success is not a substitute attempt.
 
-**A node with no active schedule starts from upstream success.** `FAILED` and `CANCELLED` start nothing. A run that is still working starts nothing.
+**A node with no active schedule starts from upstream success, and not from the first of several upstreams.** `FAILED` and `CANCELLED` start nothing. A run that is still working starts nothing. The wait section says when several upstreams count as ready.
 
 - Two successes that land together start one run. The node has at most one run in `NON_TERMINAL_RUN_STATUSES`.
 - A success that lands while that run is non-terminal does not start a second concurrent run.
 - When the in-progress run reaches a terminal status, exactly one follow-up starts if a direct upstream succeeded after that run started and that success was not the cause of the in-progress run. Several of those successes collapse into the one follow-up.
 - If an active schedule exists when the in-progress run ends, the follow-up does not start. The schedule is the only starter from then on.
 
-The in-run wait stays 60 seconds and five retries. This spec does not lengthen it. Work starts only after `check_upstream_dependencies` is satisfied. A wait that expires fails the run.
+The wait is the next section. It is not a fixed five retries for every case. Work starts only after that wait is satisfied. A wait that expires fails the run.
 
 A run that is already working is left to finish by an upstream success. Cancel stops further loading, as `agent_docs.py` says: a run whose work has not started stops before anything is read or written, rows already written stay, and a model already running finishes. Upstream success does not cancel that run, restart it, or replace it.
 
 A manual success, an API success, and a cron success of the upstream all follow this rule. The nodes are uploads, transformations, and pipelines.
 
 The two starters are exclusive. A scheduled model runs from its cron. An unscheduled model runs from upstream success, one in flight, with at most one follow-up collapsed from successes that arrived during the flight. The same model is not started by both.
+
+---
+
+## Decision — how long a run waits (2026-12-23)
+
+An existing or AI-written dbt project runs after the load. This section is the wait between a finished load and that run. It replaces the two sentences that kept the wait at 60 seconds and five retries for every case. Times in the examples are UTC. The runs list shows the deadline in the same absolute-time format it already uses for `runs.finished`. The API field `waiting_until` is UTC.
+
+The run status stays one of `pending`, `running`, `cancelling`, `success`, `failed`, `cancelled`. Waiting is not a new status. A waiting run stays `pending`. The API adds `waiting_for` (the upstream names, or an empty list) and `waiting_until` (the deadline, or null). While `waiting_for` is empty, `waiting_until` is null.
+
+One deadline covers the whole run, not each edge. The short wait is the five retries at 60 seconds that exist today, about five minutes from the first unsatisfied check. The long wait is 60 minutes from the check that first sees an upstream in `pending`, `running`, or `cancelling`. Minutes already spent in the short wait are not subtracted. A later upstream that is also in progress does not move the deadline. There is no control to change either number.
+
+Time spent waiting for a concurrency slot is not this wait. It does not consume the five short attempts or the 60 minutes. A waiting run holds no concurrency slot. Cancel of a `pending` run still applies: the run stops before anything is read or written.
+
+An upstream the user sees is the upload, transformation, or pipeline name. The stored `{type}:{id}` form is not a user-visible string.
+
+`test_the_in_run_wait_stays_sixty_seconds_and_five_retries` pins the old numbers as the whole wait. The implementation replaces that test with tests of this section. It does not delete the guard.
+
+### 1. Upstream is `pending`, `running`, or `cancelling`
+
+Keep waiting. This does not use up the five short attempts. The long deadline applies, including when an older success is still inside the freshness window. A table that is mid-write is not ready.
+
+Example. Upload `orders` is `running` from 02:00. Model `daily` is scheduled at 02:05 and the run is created then. At 02:06, 02:07, and 02:08 `orders` is still `running`. `daily` stays `pending`. Those three minutes consume none of the five short attempts. The deadline is 03:05.
+
+### 2. How long at most
+
+60 minutes, as defined above. When the deadline is reached and an upstream is still `pending`, `running`, or `cancelling`, this run becomes `failed`. The reason names that upstream and the deadline. It does not say only that a dependency was not satisfied.
+
+Example. Same pair. `orders` is still `running` at 03:05. `daily` becomes `failed` at 03:05. The reason names `orders` and 03:05.
+
+### 3. Latest upstream run `failed` or `cancelled`, and none in progress
+
+End on that check. Do not spend the five minutes. The reason names the upstream and links its run.
+
+An older `success` whose `finished_at` is still inside the window satisfies the edge when that upstream has no run in progress. A later failure does not veto it. This is the check the code does today, plus the "nothing in progress" condition from section 1. The fail-at-once rule applies only to an edge that has a window and is not satisfied. An edge with no window is section 8.
+
+Example. The edge window is 30 minutes. `orders` last succeeded at 01:00. It fails at 02:04 as run 88, and nothing is in progress at 02:05. `daily` fails on the check at 02:05. The reason names `orders` and links run 88. It does not wait until 02:10.
+
+The other clock, same window. `orders` succeeded at 01:50 and failed at 02:04, and nothing is in progress at 02:05. The 01:50 success is inside the window, so `daily` runs. The 02:04 failure does not veto it.
+
+### 4. No upstream run in progress, and none recent
+
+Keep today's five retries at 60 seconds. Two crons can fire seconds apart, before the upstream run exists. "None recent" means no `success` inside the window. If an upstream run becomes `pending`, `running`, or `cancelling` during those five minutes, section 1 takes over and the short attempts stop being spent. After a long wait ends with the upstream idle and the edge still unsatisfied, do not start another five-minute wait. Section 3 ends the run on that check.
+
+Example. `orders` is scheduled at 02:00:00 and `daily` at 02:00:10. At 02:00:10 no `orders` run exists. `daily` checks again at 02:01:10, 02:02:10, 02:03:10, 02:04:10, and 02:05:10. If `orders` still has no in-window success and no in-progress run, `daily` fails at 02:05:10 and the reason names `orders`. If `orders` is `pending` at 02:00:20, the next check is 02:01:10. That check is the first one that sees it, so section 1 applies and the deadline is 03:01:10. The short attempts stop being spent at that check.
+
+### 5. Status of a run ended by section 3
+
+`failed`, with the section 3 reason. The same status is used for section 2 and section 4. There is no `skipped` status. A new status would touch the API, billing, and notifications, and it is not part of this contract.
+
+Example. In the first section 3 clock, run 91 of `daily` has status `failed` at 02:05. It does not have a status named skipped.
+
+### 6. Notifications for section 3
+
+Send the model's failure notification too. A failed run already announces `run_failure` from `ExecutionService`, and this run is failed. The upload's notification has already been sent. The model's notification uses the section 3 sentence, not the upload's error text. One notification per failed model run. A run that is only waiting sends none. The same rule applies to a failure under section 2 or section 4: the model's own failure is announced, and the waiting state is not.
+
+Example. `orders` run 88 fails at 02:04 and its failure notification is sent. `daily` run 91 fails at 02:05 and its failure notification is sent, with the sentence that names `orders` and links run 88. In the section 1 clock, `daily` is waiting from 02:05 to 02:12 and no notification is sent for that wait.
+
+### 7. Unscheduled node with several upstreams
+
+Do not start it until every direct upstream that has a window is satisfied, and no direct upstream is in progress (section 8). The success that completes that set starts it, once. `FAILED` and `CANCELLED` still start nothing. If a windowed upstream's latest run has failed or been cancelled, nothing is in progress, and no older success satisfies that edge, the node does not start. There is then no model run and no model notification. The upstream's own failure notification is the one the user already gets. The next success that leaves every windowed edge satisfied starts the node.
+
+Example. `daily` has no schedule. Edges from `orders` and `customers` each have a window. `orders` succeeds at 02:10 while `customers` is `running`. `daily` does not start at 02:10. `customers` succeeds at 02:18. `daily` starts once, at 02:18. If both succeed at 02:10, `daily` starts once, at 02:10. If `customers` fails at 02:18 and its edge is not satisfied, `daily` does not start. The next success of `customers` that leaves both edges satisfied starts it. If that failure leaves an older in-window success on every windowed edge and nothing remains in progress, the node starts at the check that finds the set ready. The start is that check, not only a success event.
+
+### 8. Upstream edge with no window
+
+It does not require a recent success. While that upstream is `pending`, `running`, or `cancelling`, it holds the start and it holds an in-run wait, under sections 1 and 2. When that upstream is idle, the edge does not block, even if the latest run `failed` or was `cancelled`. Section 3 does not fail the downstream for this edge.
+
+Example. The edge from `customers` has no window. `customers` is `running` at 02:05, when `daily`'s cron creates its run. `daily` waits, and the five short attempts are not spent. `customers` fails at 02:12 and nothing is in progress. `daily` proceeds on the next check and runs. It is not failed because `customers` failed. If `customers` is idle at 02:05, `daily` does not wait on that edge.
+
+### 9. What the user sees while waiting
+
+On `/runs`, the row shows the localized waiting sentence, including the deadline. The API shows status `pending`, `waiting_for`, and `waiting_until`. A failure shows the localized failure sentence as the run's error, which is also the notification text.
+
+Example. From 02:05 until `orders` finishes in the section 1 clock, `/runs` shows the waiting sentence for `orders` until 03:05 on `daily`. The API object has status `pending`, `waiting_for` `["orders"]`, and `waiting_until` at 03:05 UTC. When two upstreams are in progress, `waiting_for` lists both names and `{name}` in the sentence is those names joined with a comma and a space, in edge-creation order.
+
+### Strings
+
+Engineering adds these keys to all nine locale files. The placeholders `{name}`, `{deadline}`, and `{run_id}` stay as written. `{name}` is one upstream name, or several joined as above. `{deadline}` is the runs-list clock, not a raw ISO string. `{run_id}` is the upstream run's id.
+
+| Key | When |
+|---|---|
+| `runs.waiting_for` | The row is waiting |
+| `runs.wait_upstream_still_running` | Section 2 failure |
+| `runs.wait_upstream_failed` | Section 3, upstream `failed` |
+| `runs.wait_upstream_cancelled` | Section 3, upstream `cancelled` |
+| `runs.wait_upstream_not_in_window` | Section 4 failure |
+
+**en**
+
+- `runs.waiting_for`: Waiting for {name} until {deadline}
+- `runs.wait_upstream_still_running`: {name} was still running at {deadline}, so this run did not start.
+- `runs.wait_upstream_failed`: {name} failed, so this run did not start. Upstream run: {run_id}.
+- `runs.wait_upstream_cancelled`: {name} was cancelled, so this run did not start. Upstream run: {run_id}.
+- `runs.wait_upstream_not_in_window`: {name} had no successful run in its time window. This run waited five minutes and did not start.
+
+**ru**
+
+- `runs.waiting_for`: Ожидание «{name}» до {deadline}
+- `runs.wait_upstream_still_running`: К {deadline} работа «{name}» ещё не закончилась, поэтому этот запуск не начался.
+- `runs.wait_upstream_failed`: Работа «{name}» завершилась с ошибкой, поэтому этот запуск не начался. Запуск выше по цепочке: {run_id}.
+- `runs.wait_upstream_cancelled`: Работа «{name}» отменена, поэтому этот запуск не начался. Запуск выше по цепочке: {run_id}.
+- `runs.wait_upstream_not_in_window`: У работы «{name}» не было успешного запуска в заданном окне. Этот запуск ждал пять минут и не начался.
+
+**el**
+
+- `runs.waiting_for`: Αναμονή για {name} έως {deadline}
+- `runs.wait_upstream_still_running`: Η εκτέλεση {name} ήταν ακόμη σε εξέλιξη στις {deadline}, οπότε αυτή η εκτέλεση δεν ξεκίνησε.
+- `runs.wait_upstream_failed`: Η εκτέλεση {name} απέτυχε, οπότε αυτή η εκτέλεση δεν ξεκίνησε. Εκτέλεση ανάντη: {run_id}.
+- `runs.wait_upstream_cancelled`: Η εκτέλεση {name} ακυρώθηκε, οπότε αυτή η εκτέλεση δεν ξεκίνησε. Εκτέλεση ανάντη: {run_id}.
+- `runs.wait_upstream_not_in_window`: Η εκτέλεση {name} δεν είχε επιτυχημένη εκτέλεση στο χρονικό της παράθυρο. Αυτή η εκτέλεση περίμενε πέντε λεπτά και δεν ξεκίνησε.
+
+**de**
+
+- `runs.waiting_for`: Warten auf {name} bis {deadline}
+- `runs.wait_upstream_still_running`: {name} lief um {deadline} noch, daher hat diese Ausführung nicht begonnen.
+- `runs.wait_upstream_failed`: {name} ist fehlgeschlagen, daher hat diese Ausführung nicht begonnen. Vorgelagerte Ausführung: {run_id}.
+- `runs.wait_upstream_cancelled`: {name} wurde abgebrochen, daher hat diese Ausführung nicht begonnen. Vorgelagerte Ausführung: {run_id}.
+- `runs.wait_upstream_not_in_window`: {name} hatte keine erfolgreiche Ausführung in ihrem Zeitfenster. Diese Ausführung hat fünf Minuten gewartet und hat nicht begonnen.
+
+**fr**
+
+- `runs.waiting_for`: En attente de {name} jusqu'à {deadline}
+- `runs.wait_upstream_still_running`: {name} était encore en cours à {deadline}, donc cette exécution n'a pas démarré.
+- `runs.wait_upstream_failed`: {name} a échoué, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.
+- `runs.wait_upstream_cancelled`: {name} a été annulée, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.
+- `runs.wait_upstream_not_in_window`: {name} n'avait pas d'exécution réussie dans sa fenêtre de temps. Cette exécution a attendu cinq minutes et n'a pas démarré.
+
+**es**
+
+- `runs.waiting_for`: Esperando a {name} hasta {deadline}
+- `runs.wait_upstream_still_running`: {name} seguía en ejecución a las {deadline}, así que esta ejecución no empezó.
+- `runs.wait_upstream_failed`: {name} falló, así que esta ejecución no empezó. Ejecución anterior: {run_id}.
+- `runs.wait_upstream_cancelled`: {name} se canceló, así que esta ejecución no empezó. Ejecución anterior: {run_id}.
+- `runs.wait_upstream_not_in_window`: {name} no tuvo una ejecución correcta en su ventana de tiempo. Esta ejecución esperó cinco minutos y no empezó.
+
+**zh**
+
+- `runs.waiting_for`: 正在等待 {name}，截止 {deadline}
+- `runs.wait_upstream_still_running`: {name} 在 {deadline} 仍在运行，因此本次运行未开始。
+- `runs.wait_upstream_failed`: {name} 已失败，因此本次运行未开始。上游运行：{run_id}。
+- `runs.wait_upstream_cancelled`: {name} 已取消，因此本次运行未开始。上游运行：{run_id}。
+- `runs.wait_upstream_not_in_window`: {name} 在其时间窗口内没有成功的运行。本次运行等待了五分钟，未开始。
+
+**ar**
+
+- `runs.waiting_for`: في انتظار {name} حتى {deadline}
+- `runs.wait_upstream_still_running`: كان {name} لا يزال قيد التشغيل عند {deadline}، لذلك لم يبدأ هذا التشغيل.
+- `runs.wait_upstream_failed`: فشل {name}، لذلك لم يبدأ هذا التشغيل. التشغيل السابق: {run_id}.
+- `runs.wait_upstream_cancelled`: أُلغي {name}، لذلك لم يبدأ هذا التشغيل. التشغيل السابق: {run_id}.
+- `runs.wait_upstream_not_in_window`: لم يكن لدى {name} تشغيل ناجح في نافذته الزمنية. انتظر هذا التشغيل خمس دقائق ولم يبدأ.
+
+**sr**
+
+- `runs.waiting_for`: Чека се {name} до {deadline}
+- `runs.wait_upstream_still_running`: Покретање «{name}» се у {deadline} још извршавало, зато ово покретање није почело.
+- `runs.wait_upstream_failed`: Покретање «{name}» није успело, зато ово покретање није почело. Узводно покретање: {run_id}.
+- `runs.wait_upstream_cancelled`: Покретање «{name}» је отказано, зато ово покретање није почело. Узводно покретање: {run_id}.
+- `runs.wait_upstream_not_in_window`: Покретање «{name}» није имало успешно покретање у задатом временском прозору. Ово покретање је чекало пет минута и није почело.
 
 ---
 
@@ -108,6 +266,8 @@ The two starters are exclusive. A scheduled model runs from its cron. An unsched
 - Collapsing two active crons on one node into one fire.
 - A snapshot or a singular test as a schedule target.
 - The DuckDB volume. That contract is `docs/specs/SPEC_DUCKDB_SHARED_VOLUME.md`.
+- A new run-status value, and a control for the 60-minute limit or the five-minute short wait.
+- The implementation of this wait. Part B and part C of core#1765 are not this section.
 
 ---
 
@@ -115,4 +275,4 @@ The two starters are exclusive. A scheduled model runs from its cron. An unsched
 
 A client sends one version-2 document and the org's `tenant_{org_id}/` gains those transformations, macros, Hub packages, snapshots, and singular SQL tests. A document that carries an archive, a git remote, a seed, or a git package creates none of them, and the project files already on disk stay as they were.
 
-A finished upload starts a downstream model that has no active schedule, once. It does not start a downstream model that has an active schedule. That scheduled model runs from its cron, and the backward check still requires each timed upstream success to be inside its window before the model runs.
+A finished upload starts a downstream model that has no active schedule, once, and only once every windowed upstream is satisfied and none is mid-write. It does not start a downstream model that has an active schedule. That scheduled model runs from its cron. While an upstream is still running, the model waits, up to 60 minutes, and the five short attempts are not spent. A finished upstream failure ends the wait on the next check when no older success covers the window. An existing or AI-written dbt project runs after the load, under that wait.

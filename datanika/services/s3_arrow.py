@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 from fsspec.implementations.arrow import ArrowFSWrapper
 from pyarrow.fs import S3FileSystem
 
+from datanika.errors import UserFacingError
+
 
 class S3ArrowFS(ArrowFSWrapper):
     def _make_entry(self, info):
@@ -26,6 +28,6 @@ def build_s3_filesystem(config: dict) -> ArrowFSWrapper:
     if config.get("endpoint_url"):
         endpoint = urlsplit(config["endpoint_url"])
         if endpoint.scheme not in {"http", "https"} or not endpoint.netloc:
-            raise ValueError("S3 endpoint must be an HTTP or HTTPS URL")
+            raise UserFacingError("S3 endpoint must be an HTTP or HTTPS URL")
         options.update(endpoint_override=endpoint.netloc + endpoint.path, scheme=endpoint.scheme)
     return S3ArrowFS(S3FileSystem(**options))

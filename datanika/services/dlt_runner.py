@@ -9,7 +9,6 @@ import shutil
 from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import PurePosixPath
-from urllib.parse import urlsplit
 
 import dlt
 from dlt.common import json as dlt_json
@@ -33,7 +32,7 @@ from datanika.services.local_file_database import (
     sqlite_uri_filename,
 )
 from datanika.services.mongodb_source import DEFAULT_AUTH_SOURCE as _MONGO_DEFAULT_AUTH_SOURCE
-from datanika.services.s3_arrow import build_s3_filesystem
+from datanika.services.s3_arrow import credentials_for_s3_filesystem
 from datanika.services.servicenow_table import build_servicenow_source as _servicenow_source
 from datanika.services.sharepoint import build_sharepoint_source as _sharepoint_source
 from datanika.services.write_disposition import (
@@ -2358,13 +2357,9 @@ class DltRunnerService:
 
         if connection_type == "s3":
             credentials = {k: v for k, v in config.items() if k in AWS_CREDENTIAL_KEYS}
-            # An s3:// URL must not be a credentials dict: dlt would import s3fs.
-            # Any other bucket is a local path, and pyarrow's S3 filesystem
-            # rejects one that starts with a separator.
-            if urlsplit(bucket_url).scheme == "s3":
-                kwargs["credentials"] = build_s3_filesystem(credentials)
-            elif credentials:
-                kwargs["credentials"] = credentials
+            adapted = credentials_for_s3_filesystem(bucket_url, credentials)
+            if adapted:
+                kwargs["credentials"] = adapted
 
         file_format = _resolve_file_format(connection_type, file_glob, dlt_config)
         reader = _build_format_reader(file_format, dlt_config)

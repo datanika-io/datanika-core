@@ -14,6 +14,7 @@ import argparse
 import os
 import sys
 import time
+from importlib.metadata import version
 
 import dlt
 import pymssql
@@ -33,20 +34,18 @@ def _password() -> str:
 
 
 def _connect(database: str, *, autocommit: bool = False):
-    conn = pymssql.connect(
+    # CREATE DATABASE is rejected inside the transaction pymssql opens by
+    # default (error 226 on Actions run 51186818544). autocommit avoids it.
+    return pymssql.connect(
         server=os.environ.get("MSSQL_HOST", "127.0.0.1"),
-        port=int(os.environ.get("MSSQL_PORT", "1433")),
+        port=os.environ.get("MSSQL_PORT", "1433"),
         user="sa",
         password=_password(),
         database=database,
         login_timeout=5,
         timeout=30,
+        autocommit=autocommit,
     )
-    # SQL Server rejects CREATE DATABASE inside the transaction pymssql opens
-    # by default (error 226). Measured on the Actions run.
-    if autocommit:
-        conn.autocommit(True)
-    return conn
 
 
 def wait_until_ready() -> None:
@@ -162,7 +161,7 @@ def main() -> None:
     parser.add_argument("--check-empty", action="store_true")
     args = parser.parse_args()
     print(f"dlt {dlt.__version__}")
-    print(f"pymssql {pymssql.__version__}")
+    print(f"pymssql {version('pymssql')}")
     wait_until_ready()
     prepare()
     if args.check_empty:

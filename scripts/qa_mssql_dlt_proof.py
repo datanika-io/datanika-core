@@ -32,8 +32,8 @@ def _password() -> str:
     return value
 
 
-def _connect(database: str):
-    return pymssql.connect(
+def _connect(database: str, *, autocommit: bool = False):
+    conn = pymssql.connect(
         server=os.environ.get("MSSQL_HOST", "127.0.0.1"),
         port=int(os.environ.get("MSSQL_PORT", "1433")),
         user="sa",
@@ -42,6 +42,11 @@ def _connect(database: str):
         login_timeout=5,
         timeout=30,
     )
+    # SQL Server rejects CREATE DATABASE inside the transaction pymssql opens
+    # by default (error 226). Measured on the Actions run.
+    if autocommit:
+        conn.autocommit(True)
+    return conn
 
 
 def wait_until_ready() -> None:
@@ -65,11 +70,11 @@ def _exec(conn, sql: str, args: tuple | None = None) -> None:
 
 
 def prepare() -> None:
-    conn = _connect("master")
-    _exec(
-        conn,
-        "IF DB_ID('qa1726') IS NULL CREATE DATABASE qa1726",
-    )
+    conn = _connect("master", autocommit=True)
+    cursor = conn.cursor()
+    cursor.execute("SELECT DB_ID('qa1726')")
+    if cursor.fetchone()[0] is None:
+        cursor.execute("CREATE DATABASE qa1726")
     conn.close()
     conn = _connect("qa1726")
     _exec(

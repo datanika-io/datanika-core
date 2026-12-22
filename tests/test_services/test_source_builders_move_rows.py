@@ -1293,8 +1293,10 @@ class TestS3FileSourceMovesRows:
         """
         from testcontainers.core.container import DockerContainer
 
+        # Docker Hub removed minio/minio on 2026-09-11. This tag is the same
+        # server command and MINIO_ROOT_* variables, and Hub still serves it.
         container = (
-            DockerContainer("minio/minio:RELEASE.2025-09-07T16-13-09Z")
+            DockerContainer("pgsty/silo:RELEASE.2026-12-16T00-00-00Z")
             .with_command("server /data")
             .with_env("MINIO_ROOT_USER", self.ACCESS_KEY)
             .with_env("MINIO_ROOT_PASSWORD", self.SECRET_KEY)

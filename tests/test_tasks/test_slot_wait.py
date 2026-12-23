@@ -137,6 +137,38 @@ def test_a_run_cancelled_while_waiting_for_a_slot_is_not_announced_failed(
     assert result.state == "SUCCESS"
 
 
+def test_slot_exhaustion_keeps_a_cancelled_runs_record(slot_world, db_session, monkeypatch):
+    """A cancel during the last attempt must not be rewritten as a slot failure."""
+    from datanika.services.execution_service import CANCELLED_BEFORE_START_LOG
+    from datanika.tasks.slot_wait import run_when_slot_available
+
+    org, run = slot_world(NodeType.UPLOAD)
+    run.status = RunStatus.CANCELLED
+    run.logs = CANCELLED_BEFORE_START_LOG
+    db_session.flush()
+    _deny_slot(monkeypatch)
+    seen, handler = _record_failures()
+    try:
+        run_when_slot_available(
+            None,
+            kind="upload",
+            body=lambda: pytest.fail("the engine ran"),
+            run_id=run.id,
+            org_id=org.id,
+            scheduled=False,
+            slot_attempts=60,
+            dep_attempts=0,
+        )
+    finally:
+        off("run.failed", handler)
+
+    db_session.refresh(run)
+    assert run.status == RunStatus.CANCELLED
+    assert run.logs == CANCELLED_BEFORE_START_LOG
+    assert run.error_message is None
+    assert seen == []
+
+
 @pytest.mark.parametrize(("task", "inner_path", "node_type", "kind"), TASKS)
 def test_the_celery_retry_counter_is_not_the_slot_budget(
     task, inner_path, node_type, kind, slot_world, db_session, monkeypatch

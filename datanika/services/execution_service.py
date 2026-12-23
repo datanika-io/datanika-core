@@ -180,12 +180,17 @@ def _transition_unless_cancelled(session: Session, org_id: int, run: Run, **valu
 
     Returns whether this call wrote the transition. ``False`` means the run was cancelled.
     """
+    # FAILED joins the cancel statuses here, and SUCCESS does not. A sweep can
+    # fail a running row while its worker is still inside the engine, and that
+    # worker must not write SUCCESS or a second failure over the swept row.
+    # fail_run still overwrites SUCCESS: that contract is pinned on purpose.
+    refused = (*CANCEL_REQUESTED_RUN_STATUSES, RunStatus.FAILED)
     result = session.execute(
         update(Run)
         .where(
             Run.id == run.id,
             Run.org_id == org_id,
-            Run.status.not_in(CANCEL_REQUESTED_RUN_STATUSES),
+            Run.status.not_in(refused),
         )
         .values(**values)
         .execution_options(synchronize_session=False)
@@ -473,7 +478,11 @@ class ExecutionService:
         #
         # This method emits no hook: `run.*_completed` is announced by the TASKS, with the run's
         # real status read at that point (AC4, `announce_completion`).
-        _settle(session, org_id, run, status=RunStatus.SUCCESS, finished_at=datetime.now(UTC))
+        wrote = _settle(
+            session, org_id, run, status=RunStatus.SUCCESS, finished_at=datetime.now(UTC)
+        )
+        if not wrote and run.status == RunStatus.FAILED:
+            return run
         run.rows_loaded = rows_loaded
         run.logs = bound_run_logs(_storable(logs))
         if bytes_processed is not None:
@@ -491,6 +500,8 @@ class ExecutionService:
         run_id: int,
         error_message: str,
         logs: str,
+        *,
+        preserve_cancelled_record: bool = False,
     ) -> Run | None:
         run = get_org_run(session, org_id, run_id)
         if run is None:
@@ -505,6 +516,11 @@ class ExecutionService:
         cancelled = not _settle(
             session, org_id, run, status=RunStatus.FAILED, finished_at=datetime.now(UTC)
         )
+        # A swept FAILED is already announced. Leave its message, and do not
+        # announce a second time. A cancel keeps the old observational write
+        # unless the caller says the cancel record is the one to keep.
+        if cancelled and (run.status == RunStatus.FAILED or preserve_cancelled_record):
+            return run
         run.error_message = error_message
         run.logs = logs
         session.flush()

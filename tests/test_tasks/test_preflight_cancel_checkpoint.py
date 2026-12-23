@@ -183,6 +183,83 @@ def test_control_an_uncancelled_upload_loads_the_file(
     assert "run.before_execute" in events and "run.upload_completed" in events
 
 
+def _heartbeat_spy():
+    """Counts enter and exit, and whether a setup step ran inside the context."""
+    from contextlib import contextmanager
+
+    seen = {"entered": 0, "exited": 0, "during_setup": False}
+
+    @contextmanager
+    def beating(org_id, run_id, interval_s=60):
+        del org_id, run_id, interval_s
+        seen["entered"] += 1
+        try:
+            yield
+        finally:
+            seen["exited"] += 1
+
+    def mark():
+        seen["during_setup"] = seen["entered"] > seen["exited"]
+
+    return seen, beating, mark
+
+
+def test_the_upload_heartbeat_covers_decrypt(db_session, encryption, org, csv_upload):
+    """Claim writes heartbeat_at, then decrypt can outlast the stale window."""
+    _upload, run, _dest = csv_upload
+    seen, beating, mark = _heartbeat_spy()
+    real = encryption.decrypt
+
+    def decrypt(value):
+        mark()
+        return real(value)
+
+    with (
+        patch("datanika.tasks.run_heartbeat.heartbeat_while_working", beating),
+        patch.object(encryption, "decrypt", side_effect=decrypt),
+    ):
+        run_upload(run.id, org.id, session=db_session, encryption=encryption)
+
+    assert seen["during_setup"] is True
+    assert seen["entered"] == seen["exited"] == 1
+
+
+def test_the_pipeline_heartbeat_covers_clean_target(db_session, encryption, org, pipeline_run):
+    pipeline, run = pipeline_run
+    del pipeline
+    seen, beating, mark = _heartbeat_spy()
+
+    with (
+        patch("datanika.tasks.run_heartbeat.heartbeat_while_working", beating),
+        patch("datanika.tasks.pipeline_tasks.DbtProjectService") as dbt,
+    ):
+        dbt.return_value.clean_target.side_effect = lambda _org: mark()
+        dbt.return_value.run_command.return_value = _dbt_ok()
+        dbt.return_value.predict_run_count = None
+        run_pipeline(run.id, org.id, session=db_session, encryption=encryption)
+
+    assert seen["during_setup"] is True
+    assert seen["entered"] == seen["exited"] == 1
+    dbt.return_value.run_command.assert_called_once()
+
+
+def test_the_transformation_heartbeat_covers_the_model_write(db_session, org, transformation_run):
+    _transformation, run = transformation_run
+    seen, beating, mark = _heartbeat_spy()
+
+    with (
+        patch("datanika.tasks.run_heartbeat.heartbeat_while_working", beating),
+        patch("datanika.tasks.transformation_tasks.DbtProjectService") as dbt,
+    ):
+        dbt.return_value.write_model.side_effect = lambda *_a, **_k: mark()
+        dbt.return_value.run_model.return_value = _dbt_ok()
+        run_transformation(run.id, org.id, session=db_session)
+
+    assert seen["during_setup"] is True
+    assert seen["entered"] == seen["exited"] == 1
+    dbt.return_value.run_model.assert_called_once()
+
+
 def test_an_upload_cancelled_while_pending_loads_nothing(
     db_session, encryption, org, csv_upload, events
 ):

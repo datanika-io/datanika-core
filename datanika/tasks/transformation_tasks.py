@@ -133,6 +133,12 @@ def run_transformation(
         if own_session:
             session.commit()
 
+        # core#1764. Writing the model and clean_target sit under the tick.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
+
         run = get_org_run(session, org_id, run_id)
         transformation = session.execute(
             select(Transformation).where(
@@ -193,12 +199,6 @@ def run_transformation(
             if own_session:
                 session.commit()
             return
-        # core#1764. The tick uses its own session, so one long dbt call does not
-        # freeze the heartbeat the sweep reads.
-        from datanika.tasks.run_heartbeat import heartbeat_while_working
-
-        beating = heartbeat_while_working(org_id, run_id)
-        beating.__enter__()
         result = dbt_svc.run_model(org_id, transformation.name)
 
         # core#1361. dbt reports a failed model through `success` and does not raise. Measured on

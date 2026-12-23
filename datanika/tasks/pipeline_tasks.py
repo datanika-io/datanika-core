@@ -268,6 +268,14 @@ def run_pipeline(
         if own_session:
             session.commit()
 
+        # core#1764. Profiles, model files and clean_target sit under the tick.
+        # The claim already wrote heartbeat_at, and the sweep's window is five
+        # minutes.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
+
         dst_conn = get_org_connection(session, org_id, pipeline.destination_connection_id)
         if dst_conn is None:
             raise UserFacingError(
@@ -312,13 +320,6 @@ def run_pipeline(
             if own_session:
                 session.commit()
             return
-
-        # core#1764. The tick uses its own session, so one long dbt call does not
-        # freeze the heartbeat the sweep reads.
-        from datanika.tasks.run_heartbeat import heartbeat_while_working
-
-        beating = heartbeat_while_working(org_id, run_id)
-        beating.__enter__()
 
         # Execute dbt command
         result = dbt_svc.run_command(

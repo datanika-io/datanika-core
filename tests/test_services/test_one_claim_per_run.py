@@ -204,6 +204,40 @@ def test_a_live_heartbeat_is_not_swept_including_after_a_touch(svc, db_session, 
     assert run.status == RunStatus.RUNNING
 
 
+def test_a_worker_cannot_overwrite_a_swept_failure(svc, db_session, org, monkeypatch):
+    """The sweep already announced the failure. A late worker must leave that row."""
+    from datanika.services.maintenance_service import reap_runs_whose_heartbeat_stopped
+
+    run = svc.create_run(db_session, org.id, NodeType.UPLOAD, 9)
+    svc.start_run(db_session, org.id, run.id)
+    run.heartbeat_at = datetime.now(UTC) - timedelta(minutes=10)
+    run.rows_loaded = 2
+    run.logs = "partial"
+    db_session.flush()
+    announced: list[str] = []
+    monkeypatch.setattr("datanika.hooks.announce", lambda event, **_kwargs: announced.append(event))
+
+    assert reap_runs_whose_heartbeat_stopped(db_session) == 1
+    svc.complete_run(db_session, org.id, run.id, rows_loaded=9, logs="late success")
+    svc.fail_run(db_session, org.id, run.id, error_message="late fail", logs="late trace")
+
+    db_session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert run.error_message == WORKER_STOPPED
+    assert run.logs == WORKER_STOPPED
+    assert run.rows_loaded == 2
+    assert announced == ["run.failed"]
+
+
+def test_a_pending_run_can_still_be_failed(svc, db_session, org):
+    """Slot exhaustion and an exclusive-upload refusal fail a run that never started."""
+    run = svc.create_run(db_session, org.id, NodeType.UPLOAD, 9)
+    failed = svc.fail_run(db_session, org.id, run.id, error_message="slots", logs="slots")
+    assert failed is not None
+    assert failed.status == RunStatus.FAILED
+    assert failed.error_message == "slots"
+
+
 def test_a_null_heartbeat_is_never_swept(svc, db_session, org):
     """NULL means started by code that does not write a heartbeat."""
     from datanika.services.maintenance_service import reap_runs_whose_heartbeat_stopped

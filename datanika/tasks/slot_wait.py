@@ -50,8 +50,27 @@ def _fail_slot_exhausted(org_id: int, run_id: int) -> None:
 
     session = get_sync_session()
     try:
+        service = ExecutionService()
+        # A cancel during this attempt already has its own record. fail_run
+        # would keep the status and still replace the log with the slot text.
+        if service.is_cancelled_now(session, org_id, run_id):
+            from datanika.services.execution_service import get_org_run
+            from datanika.tasks.delivery import record_cancel_before_start
+
+            run = get_org_run(session, org_id, run_id)
+            if run is not None and not run.logs:
+                record_cancel_before_start(session, org_id, run)
+            session.commit()
+            return
         message = slot_exhausted_message(get_max_parallel(org_id))
-        ExecutionService().fail_run(session, org_id, run_id, error_message=message, logs=message)
+        service.fail_run(
+            session,
+            org_id,
+            run_id,
+            error_message=message,
+            logs=message,
+            preserve_cancelled_record=True,
+        )
         session.commit()
     finally:
         session.close()

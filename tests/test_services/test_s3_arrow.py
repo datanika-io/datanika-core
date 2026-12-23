@@ -225,6 +225,25 @@ def test_a_missing_start_path_is_an_empty_listing():
     assert fs.glob("bucket/*.csv", detail=True) == {}
 
 
+def test_a_missing_bucket_file_not_found_is_not_an_empty_listing():
+    """Arrow may raise FileNotFoundError for a bucket that is not there.
+
+    That text names the bucket. It must not become ``No files matched``.
+    """
+    secret = "wrong-secret-value"
+    fs = _Listing(
+        lambda _path: FileNotFoundError(
+            f"NoSuchBucket: The specified bucket does not exist {secret}"
+        )
+    )
+    with pytest.raises(UserFacingError, match="not found") as caught:
+        fs.glob("missing/*.csv", detail=True)
+    text = str(caught.value)
+    assert "bucket" in text.lower()
+    assert secret not in text
+    assert "no files matched" not in text.lower()
+
+
 def test_a_subfolder_file_not_found_fails_the_walk():
     def on_ls(path):
         if path.rstrip("/").endswith("sub"):

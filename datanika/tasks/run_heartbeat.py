@@ -28,15 +28,26 @@ def heartbeat_while_working(
         from datanika.services.execution_service import ExecutionService
 
         while not stop.wait(interval_s):
-            session = get_sync_session()
+            # Opening and closing sit inside the loop. Either one raising used
+            # to kill the thread, and the sweep then failed a live run.
+            session = None
             try:
+                session = get_sync_session()
                 ExecutionService().touch_heartbeat(session, org_id, run_id)
                 session.commit()
             except Exception:
                 logger.exception("heartbeat failed for run %s", run_id)
-                session.rollback()
+                if session is not None:
+                    try:
+                        session.rollback()
+                    except Exception:
+                        logger.exception("heartbeat rollback failed for run %s", run_id)
             finally:
-                session.close()
+                if session is not None:
+                    try:
+                        session.close()
+                    except Exception:
+                        logger.exception("heartbeat close failed for run %s", run_id)
 
     thread = threading.Thread(target=_loop, name=f"heartbeat-{run_id}", daemon=True)
     thread.start()

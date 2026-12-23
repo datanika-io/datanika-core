@@ -236,6 +236,14 @@ def run_upload(
         if own_session:
             session.commit()
 
+        # core#1764. The claim just wrote heartbeat_at. Decrypt, archive
+        # extraction and the engine all sit under the same tick, or a long
+        # setup looks like a dead worker.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
+
         if encryption is None:
             from datanika.config import settings
 
@@ -252,13 +260,6 @@ def run_upload(
             if own_session:
                 session.commit()
             return
-
-        # core#1764. The tick uses its own session, so one long engine call does not
-        # freeze the heartbeat the sweep reads.
-        from datanika.tasks.run_heartbeat import heartbeat_while_working
-
-        beating = heartbeat_while_working(org_id, run_id)
-        beating.__enter__()
 
         if upload.mode == UploadMode.ELT:
             # V2 P3 — ELT path: stream source → Arrow → raw schema

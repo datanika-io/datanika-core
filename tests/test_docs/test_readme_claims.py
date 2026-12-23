@@ -337,17 +337,53 @@ def _counted_def_tests() -> int:
     return counted
 
 
-def test_roadmap_states_the_counted_tests(readme: str) -> None:
-    """The roadmap states the ``def test_`` count, not a stale round number.
+# A pull request that adds a test must not have to edit the README. The floor
+# stays, and a floor more than this far below the tree is the stale ``2,300+``
+# again. One thousand is the lag the roadmap is allowed.
+_TEST_COUNT_LAG_LIMIT = 1000
 
-    The count is derived from the tree, so adding a test fails this until the
-    README moves with it. ``2,300+`` is not that count.
-    """
-    counted = _counted_def_tests()
+
+def assert_test_count_floor(
+    claimed: int, counted: int, *, lag_limit: int = _TEST_COUNT_LAG_LIMIT
+) -> None:
+    """The README states a floor. It may not exceed the count or fall far behind."""
+    if claimed > counted:
+        raise AssertionError(f"README floor {claimed} is above the count {counted}")
+    if counted - claimed > lag_limit:
+        raise AssertionError(
+            f"README floor {claimed} is more than {lag_limit} behind the count {counted}"
+        )
+
+
+def _stated_test_floor(readme: str) -> int:
     match = re.search(
-        r"(\d[\d,]*) `def test_` lines under `tests/` and `datanika-mcp/`",
+        r"at least (\d[\d,]*) `def test_` lines under `tests/` and `datanika-mcp/`",
         readme,
     )
-    assert match is not None, f"roadmap does not state the def test_ count; counted {counted}"
-    claimed = int(match.group(1).replace(",", ""))
-    assert claimed == counted, f"README says {claimed}, count is {counted}"
+    if match is None:
+        raise AssertionError("roadmap does not state a floor for the def test_ count")
+    return int(match.group(1).replace(",", ""))
+
+
+def test_roadmap_states_the_counted_tests(readme: str) -> None:
+    """The roadmap states a floor for the ``def test_`` lines, not the exact count.
+
+    Adding one test stays inside the floor, so it does not edit this sentence.
+    A floor above the tree, or more than a thousand behind it, fails.
+    """
+    assert_test_count_floor(_stated_test_floor(readme), _counted_def_tests())
+
+
+def test_a_floor_above_the_count_fails() -> None:
+    with pytest.raises(AssertionError, match="above the count"):
+        assert_test_count_floor(11, 10)
+
+
+def test_a_floor_more_than_a_thousand_behind_fails() -> None:
+    with pytest.raises(AssertionError, match="more than"):
+        assert_test_count_floor(1, 1 + _TEST_COUNT_LAG_LIMIT + 1)
+
+
+def test_one_new_test_does_not_move_the_floor() -> None:
+    assert_test_count_floor(7000, 7001)
+    assert_test_count_floor(7000, 7000 + _TEST_COUNT_LAG_LIMIT)

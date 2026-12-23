@@ -65,6 +65,7 @@ class TestToolRegistration:
             "create_upload",
             "create_pipeline",
             "create_transformation",
+            "update_transformation",
             "bulk_import",
             "trigger_upload",
             "trigger_pipeline",
@@ -76,7 +77,7 @@ class TestToolRegistration:
         from datanika_mcp.server import mcp as server
 
         tools = server._tool_manager.list_tools()
-        assert len(tools) == 25  # 17 read + 8 write
+        assert len(tools) == 26  # 17 read + 9 write
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +118,30 @@ class TestWriteGuard:
         srv._client = AsyncMock()
         with pytest.raises(RuntimeError, match="Write access required"):
             await srv.trigger_pipeline(1, wait=False)
+
+    async def test_create_transformation_calls_require_write(self):
+        import datanika_mcp.server as srv
+
+        srv._allow_write = False
+        srv._client = AsyncMock()
+        with pytest.raises(RuntimeError, match="Write access required"):
+            await srv.create_transformation(
+                "stg_orders",
+                "SELECT 1",
+                tests_config={"columns": {"id": {"not_null": True}}},
+            )
+
+    async def test_update_transformation_calls_require_write(self):
+        import datanika_mcp.server as srv
+
+        srv._allow_write = False
+        srv._client = AsyncMock()
+        with pytest.raises(RuntimeError, match="Write access required"):
+            await srv.update_transformation(
+                5,
+                sql_body="SELECT 2",
+                tests_config={"columns": {"id": {"not_null": True}}},
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +259,51 @@ class TestWriteToolsCallClient:
         result = await srv.trigger_upload(3, wait=True)
         mock_client.trigger_upload.assert_awaited_once_with(3, True)
         assert "success" in result
+
+    async def test_create_transformation_forwards_tests_config(self):
+        import datanika_mcp.server as srv
+
+        srv._allow_write = True
+        mock_client = AsyncMock()
+        mock_client.create_transformation.return_value = {"id": 9, "name": "stg_orders"}
+        srv._client = mock_client
+
+        tests_config = {"columns": {"id": {"not_null": True, "unique": True}}}
+        result = await srv.create_transformation(
+            "stg_orders",
+            "SELECT id FROM {{ source('raw', 'orders') }}",
+            tests_config=tests_config,
+        )
+        mock_client.create_transformation.assert_awaited_once_with(
+            "stg_orders",
+            "SELECT id FROM {{ source('raw', 'orders') }}",
+            "view",
+            None,
+            "staging",
+            tests_config,
+        )
+        assert '"id": 9' in result
+
+    async def test_update_transformation_forwards_sql_and_tests(self):
+        import datanika_mcp.server as srv
+
+        srv._allow_write = True
+        mock_client = AsyncMock()
+        mock_client.update_transformation.return_value = {"id": 5, "name": "stg_orders"}
+        srv._client = mock_client
+
+        tests_config = {"columns": {"id": {"not_null": True}}}
+        result = await srv.update_transformation(
+            5,
+            sql_body="SELECT id, status FROM {{ source('raw', 'orders') }}",
+            tests_config=tests_config,
+        )
+        mock_client.update_transformation.assert_awaited_once_with(
+            5,
+            sql_body="SELECT id, status FROM {{ source('raw', 'orders') }}",
+            tests_config=tests_config,
+        )
+        assert '"id": 5' in result
 
 
 # ---------------------------------------------------------------------------

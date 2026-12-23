@@ -15,8 +15,9 @@ from datanika.models.dependency import Dependency, NodeType
 from datanika.models.run import NON_TERMINAL_RUN_STATUSES, Run, RunStatus
 from datanika.models.schedule import Schedule
 from datanika.models.user import Organization
+from datanika.services.dependency_check import LONG_WAIT, SHORT_WAIT
 from datanika.services.execution_service import ExecutionService
-from datanika.tasks.dependency_helpers import DEPENDENCY_MAX_RETRIES, DEPENDENCY_RETRY_COUNTDOWN
+from datanika.tasks.dependency_helpers import DEPENDENCY_RETRY_COUNTDOWN
 
 
 @pytest.fixture
@@ -84,8 +85,10 @@ def _backdate(session, run, hours=1):
 
 class TestDownstreamStarter:
     def test_the_in_run_wait_stays_sixty_seconds_and_five_retries(self):
+        """The wake stays 60 seconds. The wait section is five minutes and sixty minutes."""
         assert DEPENDENCY_RETRY_COUNTDOWN == 60
-        assert DEPENDENCY_MAX_RETRIES == 5
+        assert timedelta(minutes=5) == SHORT_WAIT
+        assert timedelta(minutes=60) == LONG_WAIT
 
     def test_a_finished_upload_starts_an_unscheduled_model_once(self, db_session, org, dispatched):
         _edge(db_session, org.id, NodeType.UPLOAD, 1, NodeType.TRANSFORMATION, 7)
@@ -158,6 +161,16 @@ class TestDownstreamStarter:
 
     def test_failed_cancelled_and_still_working_start_nothing(self, db_session, org, dispatched):
         _edge(db_session, org.id, NodeType.UPLOAD, 1, NodeType.TRANSFORMATION, 7)
+        edge = db_session.execute(
+            select(Dependency).where(
+                Dependency.org_id == org.id,
+                Dependency.downstream_type == NodeType.TRANSFORMATION,
+                Dependency.downstream_id == 7,
+            )
+        ).scalar_one()
+        edge.check_timeframe_value = 30
+        edge.check_timeframe_unit = "minutes"
+        db_session.flush()
         svc = ExecutionService()
         failed = svc.create_run(db_session, org.id, NodeType.UPLOAD, 1)
         svc.fail_run(db_session, org.id, failed.id, error_message="no", logs="no")
@@ -178,6 +191,18 @@ class TestDownstreamStarter:
         assert working.status == RunStatus.RUNNING
         assert _runs(db_session, org.id, NodeType.TRANSFORMATION, 7) == []
         dispatched["transformation"].assert_not_called()
+
+    def test_a_no_window_idle_failure_starts_the_downstream(self, db_session, org, dispatched):
+        """A no-window edge that is idle does not block, even when the latest run failed."""
+        _edge(db_session, org.id, NodeType.UPLOAD, 1, NodeType.TRANSFORMATION, 7)
+        svc = ExecutionService()
+        failed = svc.create_run(db_session, org.id, NodeType.UPLOAD, 1)
+        svc.fail_run(db_session, org.id, failed.id, error_message="no", logs="no")
+        db_session.commit()
+        started = _runs(db_session, org.id, NodeType.TRANSFORMATION, 7)
+        assert len(started) == 1
+        assert started[0].caused_by_run_id == failed.id
+        dispatched["transformation"].assert_called_once()
 
     def test_two_successes_that_land_together_start_one_run(self, db_session, org, dispatched):
         _edge(db_session, org.id, NodeType.UPLOAD, 1, NodeType.TRANSFORMATION, 7)

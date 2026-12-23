@@ -8,9 +8,11 @@ does catch it, so a long slot wait can also exhaust the dependency budget.
 from __future__ import annotations
 
 import uuid
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock, patch
 
 import pytest
+from celery.exceptions import Retry
 from sqlalchemy import select
 
 from datanika.hooks import off, on
@@ -19,6 +21,7 @@ from datanika.models.run import Run, RunStatus
 from datanika.models.user import Organization
 from datanika.services.dependency_check import DependencyCheckResult
 from datanika.services.execution_service import ExecutionService
+from datanika.tasks.dependency_helpers import check_deps_or_retry
 from datanika.tasks.pipeline_tasks import run_pipeline_task
 from datanika.tasks.transformation_tasks import run_transformation_task
 from datanika.tasks.upload_tasks import run_upload_task
@@ -268,27 +271,36 @@ def test_the_exhausted_wait_does_not_hold_a_slot(slot_world, db_session, monkeyp
     assert store[key] == "1"
 
 
-def test_a_long_slot_wait_does_not_spend_the_dependency_budget(slot_world, db_session, monkeypatch):
-    """request.retries is past the dependency budget; that wait itself has not started."""
+def test_a_long_slot_wait_does_not_spend_the_dependency_budget(slot_world, db_session):
+    """Sixty slot retries do not end a dependency wait that has only just been seen."""
     org, run = slot_world(NodeType.UPLOAD)
-    calls: list[int] = []
+    moment = datetime(2026, 12, 23, 2, 0, tzinfo=UTC)
+    task = MagicMock()
+    task.request.retries = 60
+    task.retry.side_effect = Retry()
 
-    def unsatisfied(*args, **kwargs):
-        calls.append(1)
-        return DependencyCheckResult(satisfied=False, unsatisfied_nodes=["upload:9"])
+    def waiting(*_args, **_kwargs):
+        return DependencyCheckResult(
+            satisfied=False,
+            decision="wait",
+            unsatisfied_nodes=["orders"],
+            waiting_names=["orders"],
+            waiting_until=moment + timedelta(minutes=60),
+            deadline=moment + timedelta(minutes=60),
+            first_unsatisfied_at=moment,
+            first_in_progress_at=moment,
+        )
 
-    monkeypatch.setattr(
-        "datanika.tasks.dependency_helpers.check_upstream_dependencies", unsatisfied
-    )
-
-    # retries=60 would exhaust the old shared budget on the first call.
-    result = run_upload_task.apply(args=[run.id, org.id, True], retries=60)
+    with (
+        patch("datanika.tasks.dependency_helpers.check_upstream_dependencies", waiting),
+        pytest.raises(Retry),
+    ):
+        check_deps_or_retry(task, run.id, org.id, NodeType.UPLOAD, session=db_session, now=moment)
 
     db_session.refresh(run)
-    assert len(calls) == 6
-    assert run.status == RunStatus.FAILED, run.error_message
-    assert "after 5 retries" in (run.error_message or "")
-    assert result.state == "FAILURE"
+    assert run.status == RunStatus.PENDING
+    assert task.retry.call_args.kwargs["max_retries"] == 61
+    assert task.retry.call_args.kwargs["countdown"] == 60
 
 
 def test_after_the_slot_failure_the_next_upstream_success_starts_the_node(db_session, monkeypatch):

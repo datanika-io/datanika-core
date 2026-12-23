@@ -33,6 +33,8 @@ def wait_kwargs(
     scheduled: bool,
     slot_attempts: int,
     dep_attempts: int,
+    dep_unsatisfied_at: str | None = None,
+    dep_in_progress_at: str | None = None,
 ) -> dict:
     return {
         "run_id": run_id,
@@ -40,6 +42,8 @@ def wait_kwargs(
         "scheduled": scheduled,
         "slot_attempts": slot_attempts,
         "dep_attempts": dep_attempts,
+        "dep_unsatisfied_at": dep_unsatisfied_at,
+        "dep_in_progress_at": dep_in_progress_at,
     }
 
 
@@ -86,6 +90,8 @@ def run_when_slot_available(
     scheduled: bool,
     slot_attempts: int,
     dep_attempts: int,
+    dep_unsatisfied_at: str | None = None,
+    dep_in_progress_at: str | None = None,
 ) -> None:
     """Run ``body`` once this attempt holds a slot.
 
@@ -112,6 +118,8 @@ def run_when_slot_available(
                     scheduled=scheduled,
                     slot_attempts=slot_attempts + 1,
                     dep_attempts=dep_attempts,
+                    dep_unsatisfied_at=dep_unsatisfied_at,
+                    dep_in_progress_at=dep_in_progress_at,
                 ),
             )
         except MaxRetriesExceededError:

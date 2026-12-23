@@ -270,6 +270,9 @@ def _ser_schedule(s):
 
 
 def _ser_run(r):
+    from datanika.services.dependency_check import public_waiting
+
+    waiting_for, waiting_until = public_waiting(r)
     return {
         "id": r.id,
         "target_type": r.target_type.value,
@@ -280,6 +283,8 @@ def _ser_run(r):
         "rows_loaded": r.rows_loaded,
         "error_message": r.error_message,
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "waiting_for": waiting_for,
+        "waiting_until": waiting_until.isoformat() if waiting_until else None,
     }
 
 

@@ -613,6 +613,8 @@ def run_upload_task(
     scheduled: bool = False,
     slot_attempts: int = 0,
     dep_attempts: int = 0,
+    dep_unsatisfied_at: str | None = None,
+    dep_in_progress_at: str | None = None,
 ):
     """Celery entry point for upload execution."""
     from datanika.tasks.delivery import duplicate_delivery
@@ -630,12 +632,16 @@ def run_upload_task(
             org_id,
             NodeType.UPLOAD,
             dep_attempts=dep_attempts,
+            dep_unsatisfied_at=dep_unsatisfied_at,
+            dep_in_progress_at=dep_in_progress_at,
             retry_kwargs=wait_kwargs(
                 run_id=run_id,
                 org_id=org_id,
                 scheduled=scheduled,
                 slot_attempts=slot_attempts,
                 dep_attempts=dep_attempts,
+                dep_unsatisfied_at=dep_unsatisfied_at,
+                dep_in_progress_at=dep_in_progress_at,
             ),
         )
 
@@ -651,4 +657,6 @@ def run_upload_task(
         scheduled=scheduled,
         slot_attempts=slot_attempts,
         dep_attempts=dep_attempts,
+        dep_unsatisfied_at=dep_unsatisfied_at,
+        dep_in_progress_at=dep_in_progress_at,
     )

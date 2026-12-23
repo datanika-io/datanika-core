@@ -33,7 +33,7 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 ## Quick Start
 
-You need Docker Engine 24+ with Compose v2. There is no public image to pull yet, so this path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name.
+You need Docker Engine 24+ with Compose v2. This path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name. A pinned pull of the public core-only image is under [Releases & versioning](#releases--versioning).
 
 ![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
 
@@ -81,12 +81,22 @@ git checkout v0.3.1            # source
 docker compose up -d --build   # build the image from that source
 ```
 
-> ⚠️ **There is no publicly pullable image yet.** `ghcr.io/datanika-io/datanika-core`
-> exists but is **private**, so `docker pull` on any tag answers `denied` for everyone
-> outside the org — this README told you otherwise until 2026-09-03. It stays private on
-> purpose: the image grafts in our closed-source cloud plugin, so publishing it as built
-> today would publish that too. **Pin the source tag and build**; that path is exercised
-> by CI.
+The public core-only image is `ghcr.io/datanika-io/datanika`. Pin the immutable
+tag below. Do not pin `dev` or `latest`.
+
+```bash
+docker pull ghcr.io/datanika-io/datanika:dev-21b827c
+cp .env.example .env
+# Edit .env with your settings
+docker compose -f docker-compose.core.yml up -d
+```
+
+Clone-and-build stays supported: `docker compose up -d --build` from a checkout
+named `datanika`.
+
+> `ghcr.io/datanika-io/datanika-core` stays **private**. It is the cloud edition,
+> and an anonymous `docker pull` of that package still answers `denied`. Do not
+> pull it.
 >
 > **Building it yourself gives you the same artifact we would publish.** Since
 > 2026-09-04 the Dockerfile carries a `DATANIKA_IMAGE_EDITION` build arg, and the

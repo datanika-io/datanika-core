@@ -232,6 +232,24 @@ def _settle(session: Session, org_id: int, run: Run, **values) -> bool:
     return False
 
 
+def _db_status(session: Session, org_id: int, run_id: int) -> RunStatus | None:
+    """Read status from the row, not from a possibly stale identity-map instance."""
+    return session.execute(
+        select(Run.status).where(Run.id == run_id, Run.org_id == org_id)
+    ).scalar_one_or_none()
+
+
+def _became_terminal(prior: RunStatus | None, wrote: bool, status: RunStatus) -> bool:
+    """True when this call is the first terminal notice for the run.
+
+    A pending cancel and the reaper already write ``cancelled`` and notify.
+    The worker that later confirms that cancel must not notify again.
+    """
+    if wrote:
+        return True
+    return prior == RunStatus.CANCELLING and status == RunStatus.CANCELLED
+
+
 class UploadClaim(NamedTuple):
     """What one call of :meth:`ExecutionService.start_exclusive_upload_run` did.
 
@@ -478,6 +496,7 @@ class ExecutionService:
         #
         # This method emits no hook: `run.*_completed` is announced by the TASKS, with the run's
         # real status read at that point (AC4, `announce_completion`).
+        prior = _db_status(session, org_id, run.id)
         wrote = _settle(
             session, org_id, run, status=RunStatus.SUCCESS, finished_at=datetime.now(UTC)
         )
@@ -488,9 +507,10 @@ class ExecutionService:
         if bytes_processed is not None:
             run.bytes_processed = bytes_processed
         session.flush()
-        from datanika.services.downstream_starter import note_terminal_run
+        if _became_terminal(prior, wrote, run.status):
+            from datanika.services.downstream_starter import note_terminal_run
 
-        note_terminal_run(session, run)
+            note_terminal_run(session, run)
         return run
 
     def fail_run(
@@ -502,6 +522,7 @@ class ExecutionService:
         logs: str,
         *,
         preserve_cancelled_record: bool = False,
+        require_pending: bool = False,
     ) -> Run | None:
         run = get_org_run(session, org_id, run_id)
         if run is None:
@@ -510,12 +531,38 @@ class ExecutionService:
         # it below carry the same text.
         error_message = _storable(error_message)
         logs = bound_run_logs(_storable(logs))
-        # core#657 AC2, same shape as `complete_run`: the error is recorded, the terminal
-        # CANCELLED is not overwritten — decided in the database, and the announce below follows
-        # what THIS write did rather than a second read that a cancel could land between.
-        cancelled = not _settle(
-            session, org_id, run, status=RunStatus.FAILED, finished_at=datetime.now(UTC)
-        )
+        prior = _db_status(session, org_id, run.id)
+        if require_pending:
+            # A wake can claim the row after this check decided fail. The
+            # write has to refuse a row that is no longer pending.
+            claimed = session.execute(
+                update(Run)
+                .where(
+                    Run.id == run.id,
+                    Run.org_id == org_id,
+                    Run.status == RunStatus.PENDING,
+                )
+                .values(
+                    status=RunStatus.FAILED,
+                    finished_at=datetime.now(UTC),
+                    dep_waiting_for=None,
+                    dep_waiting_until=None,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            session.refresh(run)
+            if claimed.rowcount != 1:
+                return run
+            wrote = True
+            cancelled = False
+        else:
+            # core#657 AC2, same shape as `complete_run`: the error is recorded, the terminal
+            # CANCELLED is not overwritten — decided in the database, and the announce below follows
+            # what THIS write did rather than a second read that a cancel could land between.
+            cancelled = not _settle(
+                session, org_id, run, status=RunStatus.FAILED, finished_at=datetime.now(UTC)
+            )
+            wrote = not cancelled
         # A swept FAILED is already announced. Leave its message, and do not
         # announce a second time. A cancel keeps the old observational write
         # unless the caller says the cancel record is the one to keep.
@@ -524,9 +571,10 @@ class ExecutionService:
         run.error_message = error_message
         run.logs = logs
         session.flush()
-        from datanika.services.downstream_starter import note_terminal_run
+        if _became_terminal(prior, wrote, run.status):
+            from datanika.services.downstream_starter import note_terminal_run
 
-        note_terminal_run(session, run)
+            note_terminal_run(session, run)
 
         # A run the user cancelled that then errors is not a failure they need paging
         # about -- `run.failed` reaches Slack, email and in-app. Announcing here would

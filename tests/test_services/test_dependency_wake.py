@@ -6,6 +6,7 @@ new ``RunStatus``. The event is for speed. The sweep is for correctness.
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -247,6 +248,106 @@ def test_a_worker_restart_during_the_wait_loses_nothing(db_session, org, dispatc
     db_session.refresh(reloaded)
     assert reloaded.status == RunStatus.PENDING
     assert reloaded.dep_waiting_for == clocks[2]
+
+
+def _model_runs(session, org_id):
+    return list(
+        session.execute(
+            select(Run)
+            .where(
+                Run.org_id == org_id,
+                Run.target_type == NodeType.TRANSFORMATION,
+                Run.target_id == 7,
+                Run.deleted_at.is_(None),
+            )
+            .order_by(Run.id)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def test_a_pending_cancel_does_not_start_the_downstream_twice(db_session, org, actor, dispatched):
+    """The queued task later confirms the cancel through complete_run. That
+    second terminal notice must not start the unscheduled downstream again."""
+    _edge(db_session, org.id)
+    upload = _upload_run(db_session, org.id, status=RunStatus.PENDING)
+    dispatched["transformation"].reset_mock()
+
+    ExecutionService().cancel_run(db_session, org.id, upload.id, actor_user_id=actor.id)
+    db_session.commit()
+
+    started = _model_runs(db_session, org.id)
+    assert len(started) == 1
+    ExecutionService().complete_run(db_session, org.id, started[0].id, rows_loaded=1, logs="ok")
+    db_session.commit()
+
+    ExecutionService().complete_run(
+        db_session, org.id, upload.id, rows_loaded=0, logs="cancelled before start"
+    )
+    db_session.commit()
+
+    assert len(_model_runs(db_session, org.id)) == 1
+
+
+def test_a_reaped_cancel_does_not_start_the_downstream_twice(db_session, org, dispatched):
+    _edge(db_session, org.id)
+    upload = _upload_run(db_session, org.id, status=RunStatus.CANCELLING)
+    upload.updated_at = datetime.now(UTC) - timedelta(minutes=30)
+    db_session.flush()
+    dispatched["transformation"].reset_mock()
+
+    assert reap_stuck_cancelling_runs(db_session) == 1
+    db_session.commit()
+
+    started = _model_runs(db_session, org.id)
+    assert len(started) == 1
+    ExecutionService().complete_run(db_session, org.id, started[0].id, rows_loaded=1, logs="ok")
+    db_session.commit()
+
+    ExecutionService().fail_run(db_session, org.id, upload.id, error_message="late", logs="late")
+    db_session.commit()
+
+    assert len(_model_runs(db_session, org.id)) == 1
+
+
+def test_a_late_dependency_fail_does_not_overwrite_a_started_run(
+    db_session, org, dispatched, monkeypatch
+):
+    """A check that decided fail while the row was pending must not fail it
+    after a wake already claimed the run."""
+    from celery.exceptions import MaxRetriesExceededError
+
+    from datanika.services.dependency_check import DependencyCheckResult
+    from datanika.tasks.dependency_helpers import check_deps_or_retry
+
+    waiting = _waiting_model_run(db_session, org.id)
+
+    def _fail_after_start(*_args, **_kwargs):
+        ExecutionService().start_run(db_session, org.id, waiting.id)
+        return DependencyCheckResult(
+            satisfied=False,
+            decision="fail",
+            fail_kind="cancelled",
+            fail_name="orders",
+            fail_run_id=1,
+        )
+
+    monkeypatch.setattr(
+        "datanika.tasks.dependency_helpers.check_upstream_dependencies",
+        _fail_after_start,
+    )
+    with contextlib.suppress(MaxRetriesExceededError):
+        check_deps_or_retry(
+            dispatched["transformation"],
+            waiting.id,
+            org.id,
+            NodeType.TRANSFORMATION,
+            session=db_session,
+        )
+
+    db_session.refresh(waiting)
+    assert waiting.status == RunStatus.RUNNING
 
 
 def test_the_sweep_is_on_the_beat_schedule():

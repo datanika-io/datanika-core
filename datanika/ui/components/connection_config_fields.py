@@ -223,9 +223,8 @@ def snowflake_fields() -> rx.Component:
 def s3_fields() -> rx.Component:
     """Fields for s3."""
     return rx.vstack(
-        # Refused blank by `_validate_connection_form`'s s3 branch (:335). ⚠️ `s3` is the one
-        # ConnectionType member of 37 with no `CONFIG_SCHEMAS` entry, so this site has no schema
-        # side for the AC2 ratchet to compare against — see `TestTheFormAndTheSchema.UNCOMPARABLE`.
+        # Refused blank by `_validate_connection_form`'s s3 branch. Bucket URL is
+        # required on the form and in CONFIG_SCHEMAS["s3"].
         labelled_config_input(
             _t["connections.bucket_url"],
             "bucket_url",

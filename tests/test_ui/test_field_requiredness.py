@@ -468,8 +468,7 @@ class TestTheFormAndTheSchema:
         ("openapi", openapi_fields, "base_url"),
         ("postgres", db_fields, "port"),
         ("mongodb", mongodb_fields, "port"),
-        # Slice 3. Six of its seven sites; `s3`'s Bucket URL is the seventh and is UNCOMPARABLE
-        # below, because `s3` has no schema at all.
+        ("s3", s3_fields, "bucket_url"),
         ("snowflake", snowflake_fields, "account"),
         ("postgres", db_fields, "database"),
         ("snowflake", snowflake_fields, "database"),
@@ -500,16 +499,8 @@ class TestTheFormAndTheSchema:
     )
 
     #: Connection types the ratchet CANNOT compare, because they have no ``CONFIG_SCHEMAS`` entry.
-    #:
-    #: 🚨 ``s3`` is the one member of 37 in ``ConnectionType`` with no schema — measured with the
-    #: enum as the control, 36 of 37 present. Its Bucket URL is form-required
-    #: (``_validate_connection_form:335``) and has no schema side to compare against, so adding it
-    #: to ``COMPARED`` raises ``KeyError`` rather than reporting a difference.
-    #:
-    #: It is named here rather than quietly left out: an instrument that cannot see part of its
-    #: population otherwise reports that part as clean, and a site missing from ``COMPARED`` looks
-    #: identical to a site that agrees.
-    UNCOMPARABLE = {"s3"}
+    #: Empty: every ConnectionType member now has a schema, including ``s3``.
+    UNCOMPARABLE: set[str] = set()
 
     def test_the_form_follows_the_schema_except_where_recorded(self):
         observed = set()

@@ -49,6 +49,21 @@ def reap_dead_heartbeats_task() -> int:
         session.close()
 
 
+@celery_app.task(name="datanika.sweep_dependency_waits")
+def sweep_dependency_waits_task() -> int:
+    """Re-dispatch waiting runs the terminal event missed (core#1765 Part C)."""
+    from datanika.db import get_sync_session
+    from datanika.services.dependency_wake import sweep_dependency_waits
+
+    session = get_sync_session()
+    try:
+        found = sweep_dependency_waits(session)
+        session.commit()
+        return found
+    finally:
+        session.close()
+
+
 @celery_app.task(name="datanika.run_maintenance")
 def run_maintenance_task() -> dict:
     """Hourly maintenance: clean orphaned dlt dirs, dbt artifacts, archives, spent tokens.

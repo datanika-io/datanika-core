@@ -673,9 +673,17 @@ class ExecutionService:
         if run.status == RunStatus.PENDING:
             run.status = RunStatus.CANCELLED
             run.finished_at = datetime.now(UTC)
+            session.flush()
+            # A pending cancel never reaches complete_run or fail_run, so the
+            # starter and the wait wake-up would otherwise miss this ending.
+            from datanika.services.downstream_starter import note_terminal_run
+
+            note_terminal_run(session, run)
         elif run.status == RunStatus.RUNNING:
             run.status = RunStatus.CANCELLING
-        session.flush()
+            session.flush()
+        else:
+            session.flush()
         return run
 
     def get_run(self, session: Session, org_id: int, run_id: int) -> Run | None:

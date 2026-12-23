@@ -40,6 +40,9 @@ def note_terminal_run(session: Session, run: Run) -> None:
     """Apply the starter to a run that just reached a terminal status."""
     if run.status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED):
         _start_direct_downstreams(session, run)
+        from datanika.services.dependency_wake import wake_waiting_downstreams
+
+        wake_waiting_downstreams(session, run)
     if run.status in TERMINAL_RUN_STATUSES:
         _arm_follow_up(session, run)
 

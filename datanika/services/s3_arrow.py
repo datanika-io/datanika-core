@@ -12,14 +12,12 @@ _BUCKET_MISSING = "The bucket was not found. Nothing was read."
 _LISTING_FAILED = "The listing failed, so the run stopped. Nothing was read."
 
 
-def _refuse_listing(exc: OSError) -> UserFacingError:
-    """Turn a listing OSError into a sentence that does not quote the transport.
+def _named_refusal(exc: BaseException) -> str | None:
+    """A bucket or key sentence, when the transport text names one of those.
 
-    fsspec's walk omits OSError, so a refused key used to look like an empty
-    prefix. The raw text can echo the request, so it is not shown.
+    The raw text can echo the request, so the caller shows only the sentence.
     """
-    raw = str(exc).lower()
-    compact = raw.replace("_", "").replace("-", "").replace(" ", "")
+    compact = str(exc).lower().replace("_", "").replace("-", "").replace(" ", "")
     if any(
         token in compact
         for token in (
@@ -28,7 +26,7 @@ def _refuse_listing(exc: OSError) -> UserFacingError:
             "bucketdoesnotexist",
         )
     ):
-        return UserFacingError(_BUCKET_MISSING)
+        return _BUCKET_MISSING
     if any(
         token in compact
         for token in (
@@ -39,7 +37,19 @@ def _refuse_listing(exc: OSError) -> UserFacingError:
             "forbidden",
         )
     ):
-        return UserFacingError(_ACCESS_DENIED)
+        return _ACCESS_DENIED
+    return None
+
+
+def _refuse_listing(exc: OSError) -> UserFacingError:
+    """Turn a listing OSError into a sentence that does not quote the transport.
+
+    fsspec's walk omits OSError, so a refused key used to look like an empty
+    prefix.
+    """
+    named = _named_refusal(exc)
+    if named is not None:
+        return UserFacingError(named)
     return UserFacingError(_LISTING_FAILED)
 
 
@@ -67,9 +77,10 @@ class S3ArrowFS(ArrowFSWrapper):
         except FileNotFoundError as exc:
             # The folder this call started from is absent. Arrow says
             # FileNotFoundError for that, and an empty prefix must stay
-            # "No files matched". A missing folder under a real prefix still
-            # fails the run.
-            if nested:
+            # "No files matched". The same exception type also names a missing
+            # bucket or a refused key, and those still fail. A missing folder
+            # under a real prefix fails the run too.
+            if nested or _named_refusal(exc) is not None:
                 raise _refuse_listing(exc) from exc
             return
         except OSError as exc:

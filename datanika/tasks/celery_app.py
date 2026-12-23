@@ -66,6 +66,13 @@ celery_app.conf.beat_schedule = {
         "task": "datanika.reap_dead_heartbeats",
         "schedule": 60.0,
     },
+    # core#1765 Part C. The terminal event wakes a waiting run at once. This
+    # sweep is the correctness path: a lost wake-up, a worker restart, and a
+    # deadline that passed with no event. Every few minutes, not every hour.
+    "sweep-dependency-waits": {
+        "task": "datanika.sweep_dependency_waits",
+        "schedule": 180.0,
+    },
 }
 
 # --- Cloud plugin hooks in the worker process (core#772) ---------------------

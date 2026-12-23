@@ -143,6 +143,11 @@ def reap_stuck_cancelling_runs(session: Session, after_minutes: int | None = Non
         )
         combined = "\n".join([run.logs, note]) if run.logs else note
         run.logs = bound_run_logs(combined)
+        # This path writes cancelled directly. A wake-up attached only to
+        # complete_run / fail_run would miss it (core#1765 Part C).
+        from datanika.services.downstream_starter import note_terminal_run
+
+        note_terminal_run(session, run)
     session.flush()
     return len(stuck)
 

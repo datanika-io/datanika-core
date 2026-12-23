@@ -6,7 +6,11 @@ from pyarrow.fs import FileInfo, FileType
 from datanika.errors import UserFacingError
 from datanika.models.connection import ConnectionType
 from datanika.services.connection_service import ConnectionService
-from datanika.services.s3_arrow import build_s3_filesystem, credentials_for_s3_filesystem
+from datanika.services.s3_arrow import (
+    S3ArrowFS,
+    build_s3_filesystem,
+    credentials_for_s3_filesystem,
+)
 
 
 def test_s3_credentials_are_translated_to_arrow():
@@ -147,3 +151,88 @@ def test_s3_connection_test_without_s3fs_does_not_ask_for_the_s3_extra(caplog):
     assert "dlt[s3]" not in logged
     assert "s3fs" not in message.lower()
     assert "dlt[s3]" not in message.lower()
+
+
+class _Listing(S3ArrowFS):
+    """Stand-in listing. The Arrow client is never touched: ls and isdir are overridden."""
+
+    def __init__(self, on_ls):
+        super().__init__(object(), skip_instance_cache=True)
+        self._on_ls = on_ls
+
+    def ls(self, path, detail=True, **kwargs):
+        outcome = self._on_ls(path)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def isdir(self, path):
+        return False
+
+
+def test_a_refused_listing_says_access_was_denied_and_hides_the_secret():
+    secret = "wrong-secret-value"
+    fs = _Listing(lambda _path: OSError(f"AccessDenied: {secret}"))
+    with pytest.raises(UserFacingError, match="denied") as caught:
+        fs.glob("bucket/*.csv", detail=True)
+    text = str(caught.value)
+    assert "access" in text.lower()
+    assert secret not in text
+    assert "no files matched" not in text.lower()
+
+
+def test_a_missing_bucket_says_it_was_not_found_and_hides_the_transport():
+    secret = "wrong-secret-value"
+    fs = _Listing(
+        lambda _path: OSError(f"NoSuchBucket: The specified bucket does not exist {secret}")
+    )
+    with pytest.raises(UserFacingError, match="not found") as caught:
+        fs.glob("missing/*.csv", detail=True)
+    text = str(caught.value)
+    assert "bucket" in text.lower()
+    assert secret not in text
+    assert "no files matched" not in text.lower()
+
+
+def test_an_empty_listing_stays_empty():
+    fs = _Listing(lambda _path: [])
+    assert fs.glob("bucket/*.csv", detail=True) == {}
+
+
+def test_a_subfolder_listing_error_fails_the_walk():
+    def on_ls(path):
+        if path.rstrip("/").endswith("sub"):
+            raise OSError("AccessDenied while listing a subfolder")
+        base = path.rstrip("/") or "bucket"
+        return [{"name": f"{base}/sub", "type": "directory", "size": 0}]
+
+    fs = _Listing(on_ls)
+    with pytest.raises(UserFacingError, match="denied"):
+        list(fs.walk("bucket"))
+
+
+def test_a_file_not_found_is_not_an_access_error():
+    fs = _Listing(lambda _path: FileNotFoundError("empty prefix marker"))
+    with pytest.raises(UserFacingError, match="listing failed") as caught:
+        fs.glob("bucket/*.csv", detail=True)
+    text = str(caught.value).lower()
+    assert "denied" not in text
+    assert "empty prefix marker" not in text
+
+
+def test_s3_connection_test_reports_the_listing_refusal():
+    message = "Access was denied. Nothing was read."
+    with (
+        patch("dlt.sources.filesystem.filesystem", side_effect=UserFacingError(message)),
+        patch("datanika.services.s3_arrow.S3FileSystem"),
+    ):
+        ok, text = ConnectionService.test_connection(
+            {
+                "bucket_url": "s3://probe-bucket/csv",
+                "aws_access_key_id": "AKID",
+                "aws_secret_access_key": "secret",
+            },
+            ConnectionType.S3,
+        )
+    assert ok is False
+    assert text == message

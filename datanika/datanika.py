@@ -6,6 +6,7 @@ from datanika.config import settings as _settings
 from datanika.logging_config import setup_logging
 from datanika.plugin_registry import plugin_head_components
 from datanika.session_inherit import install_session_inherit
+from datanika.ui.document_locale import document_locale_head_components
 from datanika.ui.pages.audit_logs import audit_logs_page
 from datanika.ui.pages.auth_complete import auth_complete_page
 from datanika.ui.pages.confirm_email_change import confirm_email_change_page
@@ -82,6 +83,7 @@ if _settings.datanika_edition == "cloud":
 
 _head_components: list[rx.Component] = [
     rx.el.link(rel="icon", href="/favicon.ico", type="image/x-icon"),
+    *document_locale_head_components(),
 ]
 _head_components.extend(plugin_head_components())
 

@@ -215,6 +215,7 @@ def transformation_form() -> rx.Component:
                     value=TransformationState.form_sql_body,
                     on_change=TransformationState.set_form_sql_body,
                     id="sql-editor",
+                    dir="ltr",
                     min_height="120px",
                     width="100%",
                 ),

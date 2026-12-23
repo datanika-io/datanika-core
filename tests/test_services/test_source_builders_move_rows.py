@@ -1478,6 +1478,9 @@ class TestS3FileSourceMovesRows:
         text = str(caught.value)
         self._assert_credentials_absent(text)
         lowered = text.lower()
-        assert any(word in lowered for word in ("bucket", "not found", "nosuchbucket", "exist")), (
-            text
-        )
+        # The bucket name is in the URL, so "bucket" alone used to pass the
+        # empty-prefix sentence. Require a not-found sentence and reject that one.
+        assert "no files matched" not in lowered, text
+        assert any(
+            phrase in lowered for phrase in ("not found", "nosuchbucket", "does not exist")
+        ), text

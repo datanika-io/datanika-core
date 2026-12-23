@@ -1531,6 +1531,11 @@ class ConnectionService:
                 if adapted:
                     kwargs["credentials"] = adapted
             first = next(iter(filesystem(**kwargs)), None)
+        except UserFacingError as exc:
+            # The loader raises this same sentence. A generic credentials line
+            # would send the user to a different cause than the run.
+            logger.warning("File-source connection test failed for %s: %s", location, exc)
+            return False, str(exc)
         except Exception as exc:
             logger.warning("File-source connection test failed for %s: %s", location, exc)
             # D2 / AC5: a **local** file source has no credentials. Telling its

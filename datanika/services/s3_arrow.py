@@ -7,6 +7,41 @@ from pyarrow.fs import S3FileSystem
 
 from datanika.errors import UserFacingError
 
+_ACCESS_DENIED = "Access was denied. Nothing was read."
+_BUCKET_MISSING = "The bucket was not found. Nothing was read."
+_LISTING_FAILED = "The listing failed, so the run stopped. Nothing was read."
+
+
+def _refuse_listing(exc: OSError) -> UserFacingError:
+    """Turn a listing OSError into a sentence that does not quote the transport.
+
+    fsspec's walk omits OSError, so a refused key used to look like an empty
+    prefix. The raw text can echo the request, so it is not shown.
+    """
+    raw = str(exc).lower()
+    compact = raw.replace("_", "").replace("-", "").replace(" ", "")
+    if any(
+        token in compact
+        for token in (
+            "nosuchbucket",
+            "specifiedbucketdoesnotexist",
+            "bucketdoesnotexist",
+        )
+    ):
+        return UserFacingError(_BUCKET_MISSING)
+    if any(
+        token in compact
+        for token in (
+            "accessdenied",
+            "invalidaccesskey",
+            "signaturedoesnotmatch",
+            "expiredtoken",
+            "forbidden",
+        )
+    ):
+        return UserFacingError(_ACCESS_DENIED)
+    return UserFacingError(_LISTING_FAILED)
+
 
 class S3ArrowFS(ArrowFSWrapper):
     def _make_entry(self, info):
@@ -14,6 +49,21 @@ class S3ArrowFS(ArrowFSWrapper):
         # dlt expects the native s3fs metadata spelling for s3:// listings.
         entry["LastModified"] = entry["mtime"]
         return entry
+
+    def walk(self, path, maxdepth=None, topdown=True, on_error="omit", **kwargs):
+        # Ignore on_error. The fsspec default is "omit", and a recursive walk
+        # calls this method again, so a subfolder error fails the run too.
+        del on_error
+        try:
+            yield from super().walk(
+                path,
+                maxdepth=maxdepth,
+                topdown=topdown,
+                on_error="raise",
+                **kwargs,
+            )
+        except OSError as exc:
+            raise _refuse_listing(exc) from exc
 
 
 def _endpoint_override(endpoint_url: str) -> tuple[str, str]:

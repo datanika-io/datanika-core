@@ -131,7 +131,86 @@ DOCUMENT_LOCALE_JS = r"""
     );
   }
 
+  var EMBEDDED_RUN = new RegExp(
+    "(?:[A-Za-z][A-Za-z0-9+.-]*:\\/\\/[^\\s]+)" +
+      "|(?:[A-Za-z]:[\\\\/][^\\s]+)" +
+      "|(?:\\/(?:[^\\s/]+\\/)*[^\\s/]+)" +
+      "|(?:\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.+-Z]+)?)" +
+      "|(?:\\d+(?:[.,]\\d+)?(?:\\s?(?:%|ms|s|m|h|B|KB|MB|GB|TB|KiB|MiB|GiB|TiB))?)" +
+      "|(?:[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]*)" +
+      "|(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)",
+    "g"
+  );
+
+  function ancestorIsPermanentLtr(node) {
+    var el = node.parentElement;
+    while (el) {
+      var tag = el.tagName;
+      if (tag === "CODE" || tag === "PRE" || tag === "KBD" || tag === "SAMP") return true;
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA" || tag === "INPUT") {
+        return true;
+      }
+      if (el.id === "sql-editor") return true;
+      if (
+        el.getAttribute("data-ltr") === "true" &&
+        el.getAttribute("data-ltr-auto") !== "true" &&
+        el.getAttribute("data-ltr-wrap") !== "true"
+      ) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function unwrapEmbedded(root) {
+    var wraps = root.querySelectorAll("[data-ltr-wrap='true']");
+    for (var i = 0; i < wraps.length; i++) {
+      var span = wraps[i];
+      var parent = span.parentNode;
+      if (!parent) continue;
+      while (span.firstChild) parent.insertBefore(span.firstChild, span);
+      parent.removeChild(span);
+      parent.normalize();
+    }
+  }
+
+  function wrapTextNode(node) {
+    var text = node.nodeValue || "";
+    if (!text || ancestorIsPermanentLtr(node)) return;
+    EMBEDDED_RUN.lastIndex = 0;
+    if (!EMBEDDED_RUN.test(text)) return;
+    EMBEDDED_RUN.lastIndex = 0;
+    var frag = document.createDocumentFragment();
+    var last = 0;
+    var match;
+    while ((match = EMBEDDED_RUN.exec(text))) {
+      if (match.index > last) {
+        frag.appendChild(document.createTextNode(text.slice(last, match.index)));
+      }
+      var span = document.createElement("span");
+      span.setAttribute("dir", "ltr");
+      span.setAttribute("data-ltr", "true");
+      span.setAttribute("data-ltr-wrap", "true");
+      span.style.unicodeBidi = "isolate";
+      span.appendChild(document.createTextNode(match[0]));
+      frag.appendChild(span);
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    if (node.parentNode) node.parentNode.replaceChild(frag, node);
+  }
+
+  function wrapEmbeddedRuns(root) {
+    if (!root || !document.createTreeWalker) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (var i = 0; i < nodes.length; i++) wrapTextNode(nodes[i]);
+  }
+
   function isolateSection63Runs(root) {
+    unwrapEmbedded(root);
     var stale = root.querySelectorAll("[data-ltr-auto='true']");
     for (var s = 0; s < stale.length; s++) unmarkAuto(stale[s]);
 
@@ -147,13 +226,27 @@ DOCUMENT_LOCALE_JS = r"""
       if (!text) continue;
       if (looksLikeSection63(text)) markAuto(el);
     }
+
+    if (document.documentElement.dir === "rtl" && document.body) {
+      wrapEmbeddedRuns(document.body);
+    }
+  }
+
+  var observer = null;
+  var OBSERVE = { childList: true, subtree: true, characterData: true };
+
+  function watchDocument() {
+    if (!observer) return;
+    observer.observe(document.documentElement, OBSERVE);
   }
 
   window.datanikaApplyDocumentLocale = function (code) {
     if (!SUPPORTED[code]) code = "en";
+    if (observer) observer.disconnect();
     document.documentElement.lang = code;
     document.documentElement.dir = code === "ar" ? "rtl" : "ltr";
     isolateSection63Runs(document);
+    watchDocument();
   };
 
   window.datanikaApplyDocumentLocale(readStoredLocale());
@@ -164,14 +257,10 @@ DOCUMENT_LOCALE_JS = r"""
     });
   }
 
-  var observer = new MutationObserver(function () {
-    isolateSection63Runs(document);
+  observer = new MutationObserver(function () {
+    window.datanikaApplyDocumentLocale(readStoredLocale());
   });
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    characterData: true
-  });
+  watchDocument();
 })();
 """.strip()
 

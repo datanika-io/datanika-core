@@ -18,6 +18,24 @@ from datanika.tasks.dependency_helpers import (
 _MOMENT = datetime(2026, 12, 23, 2, 0, tzinfo=UTC)
 
 
+class _CommitProbe:
+    """Counts commits. Close does not roll back; the assertion is the missing commit."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.commits = 0
+
+    def commit(self):
+        self.commits += 1
+        self._inner.commit()
+
+    def close(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 def _waiting(moment: datetime = _MOMENT) -> DependencyCheckResult:
     return DependencyCheckResult(
         satisfied=False,
@@ -62,6 +80,62 @@ class TestCheckDepsOrRetry:
         check_deps_or_retry(mock_task, run.id, org.id, NodeType.UPLOAD, session=db_session)
 
         mock_task.retry.assert_not_called()
+
+    @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
+    def test_a_proceed_drops_the_clocks_and_commits_the_clear(
+        self, mock_check, db_session, org, run, monkeypatch
+    ):
+        """A finished wait must not leave its clocks or its waiting mark behind."""
+        run.dep_unsatisfied_at = _MOMENT
+        run.dep_in_progress_at = _MOMENT
+        run.dep_waiting_for = '["orders"]'
+        run.dep_waiting_until = _MOMENT + timedelta(minutes=5)
+        db_session.flush()
+        mock_check.return_value = DependencyCheckResult(
+            satisfied=True,
+            decision="proceed",
+            first_unsatisfied_at=_MOMENT,
+            first_in_progress_at=_MOMENT,
+        )
+        owned = _CommitProbe(db_session)
+        monkeypatch.setattr("datanika.db.get_sync_session", lambda: owned)
+
+        check_deps_or_retry(
+            MagicMock(),
+            run.id,
+            org.id,
+            NodeType.UPLOAD,
+            dep_unsatisfied_at=_MOMENT.isoformat(),
+            dep_in_progress_at=_MOMENT.isoformat(),
+            now=_MOMENT + timedelta(minutes=4),
+        )
+
+        assert owned.commits == 1
+        assert run.dep_unsatisfied_at is None
+        assert run.dep_in_progress_at is None
+        assert run.dep_waiting_for is None
+        assert run.dep_waiting_until is None
+
+    @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
+    def test_a_cleared_clock_is_not_restored_from_a_stale_message(
+        self, mock_check, db_session, org, run
+    ):
+        """A delivery that still carries the old clock must not start the wait over."""
+        mock_check.return_value = DependencyCheckResult(satisfied=True, decision="proceed")
+
+        check_deps_or_retry(
+            MagicMock(),
+            run.id,
+            org.id,
+            NodeType.UPLOAD,
+            session=db_session,
+            dep_unsatisfied_at=_MOMENT.isoformat(),
+            dep_in_progress_at=_MOMENT.isoformat(),
+            now=_MOMENT + timedelta(minutes=30),
+        )
+
+        assert mock_check.call_args.kwargs["first_unsatisfied_at"] is None
+        assert mock_check.call_args.kwargs["first_in_progress_at"] is None
 
     @patch("datanika.tasks.dependency_helpers.check_upstream_dependencies")
     def test_unsatisfied_triggers_retry(self, mock_check, db_session, org, run):

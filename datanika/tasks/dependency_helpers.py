@@ -46,11 +46,15 @@ def _dump_clock(value: datetime | None) -> str | None:
     return stamp.isoformat()
 
 
-def _earliest(left: datetime | None, right: datetime | None) -> datetime | None:
-    stamps = [stamp for stamp in (left, right) if stamp is not None]
-    if not stamps:
+def _carried_clock(stored: datetime | None, raw: str | None) -> datetime | None:
+    """Keep the earlier clock. A null column has been cleared and must stay clear."""
+    stored_utc = _as_utc(stored)
+    if stored_utc is None:
         return None
-    return min(stamps)
+    parsed = _parse_clock(raw)
+    if parsed is None:
+        return stored_utc
+    return min(stored_utc, parsed)
 
 
 def _retries_so_far(task) -> int:
@@ -90,12 +94,8 @@ def check_deps_or_retry(
         if run is None or run.deleted_at is not None or run.status != RunStatus.PENDING:
             return
 
-        unsatisfied_at = _earliest(
-            _as_utc(run.dep_unsatisfied_at), _parse_clock(dep_unsatisfied_at)
-        )
-        in_progress_at = _earliest(
-            _as_utc(run.dep_in_progress_at), _parse_clock(dep_in_progress_at)
-        )
+        unsatisfied_at = _carried_clock(run.dep_unsatisfied_at, dep_unsatisfied_at)
+        in_progress_at = _carried_clock(run.dep_in_progress_at, dep_in_progress_at)
         result = check_upstream_dependencies(
             session,
             org_id,
@@ -109,9 +109,17 @@ def check_deps_or_retry(
         run.dep_in_progress_at = result.first_in_progress_at
 
         if result.decision == "proceed":
+            # The wait is over. Leaving either clock would make the next
+            # delivery, including a slot retry, fail on a deadline that already
+            # passed. Commit the clear: the session close below would roll it back.
+            run.dep_unsatisfied_at = None
+            run.dep_in_progress_at = None
             run.dep_waiting_for = None
             run.dep_waiting_until = None
-            session.flush()
+            if own_session:
+                session.commit()
+            else:
+                session.flush()
             return
 
         if result.decision == "fail":

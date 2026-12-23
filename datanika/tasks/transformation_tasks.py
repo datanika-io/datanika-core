@@ -339,6 +339,7 @@ def run_transformation_task(
         scheduled=scheduled,
         slot_attempts=slot_attempts,
         dep_attempts=dep_attempts,
-        dep_unsatisfied_at=dep_unsatisfied_at,
-        dep_in_progress_at=dep_in_progress_at,
+        # The dependency check has returned. A slot retry must not carry its clocks.
+        dep_unsatisfied_at=None,
+        dep_in_progress_at=None,
     )

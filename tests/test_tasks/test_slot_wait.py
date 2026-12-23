@@ -271,6 +271,29 @@ def test_the_exhausted_wait_does_not_hold_a_slot(slot_world, db_session, monkeyp
     assert store[key] == "1"
 
 
+@pytest.mark.parametrize(("task", "inner_path", "node_type", "kind"), TASKS)
+def test_a_slot_retry_does_not_carry_a_finished_dependency_wait(
+    task, inner_path, node_type, kind, monkeypatch
+):
+    """Once the dependency check has returned, the slot delivery starts without its clocks."""
+    seen: dict = {}
+    monkeypatch.setattr("datanika.tasks.delivery.duplicate_delivery", lambda *_a, **_k: False)
+    monkeypatch.setattr(
+        "datanika.tasks.dependency_helpers.check_deps_or_retry",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        "datanika.tasks.slot_wait.run_when_slot_available",
+        lambda *_a, **kwargs: seen.update(kwargs),
+    )
+    moment = datetime(2026, 12, 23, 2, 0, tzinfo=UTC).isoformat()
+
+    task.run(1, 2, True, 0, 0, moment, moment)
+
+    assert seen["dep_unsatisfied_at"] is None
+    assert seen["dep_in_progress_at"] is None
+
+
 def test_a_long_slot_wait_does_not_spend_the_dependency_budget(slot_world, db_session):
     """Sixty slot retries do not end a dependency wait that has only just been seen."""
     org, run = slot_world(NodeType.UPLOAD)

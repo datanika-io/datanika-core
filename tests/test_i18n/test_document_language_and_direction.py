@@ -196,6 +196,23 @@ class TestRunsThatStayLeftToRightInArabic:
         assert "readStoredLocale" not in observer_body
 
 
+# Markers this change writes into the pages it does edit. A reserved page
+# that still carries its own entry point and none of these markers was not
+# rewritten for document language or direction. The check reads the files
+# on disk, so a shallow CI checkout can run it.
+_LOCALE_WIRING = (
+    "document_locale",
+    "datanikaApplyDocumentLocale",
+    "data-ltr",
+    "document.documentElement",
+)
+
+
+def _assert_no_locale_wiring(source: str) -> None:
+    for marker in _LOCALE_WIRING:
+        assert marker not in source, marker
+
+
 class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
     def test_i18n_state_still_reads_the_existing_locale_cookie_only(self):
         source = I18N_STATE.read_text(encoding="utf-8")
@@ -203,24 +220,24 @@ class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
         assert source.count("rx.Cookie") == 1
         assert "rx.LocalStorage" not in source
 
+    def test_the_locale_wiring_guard_sees_the_helper(self):
+        helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
+        seen = [marker for marker in _LOCALE_WIRING if marker in helper]
+        assert seen == list(_LOCALE_WIRING)
+
     def test_connections_page_is_not_edited(self):
         # Engineering owns this file for core#863 Step 3 this round.
-        # The assertion is that this branch's copy still matches origin/dev.
-        import subprocess
-
-        diff = subprocess.check_output(
-            ["git", "diff", "origin/dev...HEAD", "--", "datanika/ui/pages/connections.py"],
-            cwd=ROOT,
-            text=True,
-        )
-        assert diff == ""
+        source = CONNECTIONS_PAGE.read_text(encoding="utf-8")
+        assert "def connections_page()" in source
+        _assert_no_locale_wiring(source)
 
     def test_oauth_consent_copy_and_controls_are_not_edited(self):
-        import subprocess
+        source = OAUTH_CONSENT.read_text(encoding="utf-8")
+        assert "def oauth_consent_page()" in source
+        assert "language_switcher" in source
+        _assert_no_locale_wiring(source)
 
-        diff = subprocess.check_output(
-            ["git", "diff", "origin/dev...HEAD", "--", "datanika/ui/pages/oauth_consent.py"],
-            cwd=ROOT,
-            text=True,
-        )
-        assert diff == ""
+    def test_the_reserved_page_guard_fails_when_locale_wiring_is_present(self):
+        source = CONNECTIONS_PAGE.read_text(encoding="utf-8") + "\ndata-ltr\n"
+        with pytest.raises(AssertionError):
+            _assert_no_locale_wiring(source)

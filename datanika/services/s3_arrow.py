@@ -54,6 +54,8 @@ class S3ArrowFS(ArrowFSWrapper):
         # Ignore on_error. The fsspec default is "omit", and a recursive walk
         # calls this method again, so a subfolder error fails the run too.
         del on_error
+        nested = getattr(self, "_walk_depth", 0) > 0
+        self._walk_depth = getattr(self, "_walk_depth", 0) + 1
         try:
             yield from super().walk(
                 path,
@@ -62,8 +64,18 @@ class S3ArrowFS(ArrowFSWrapper):
                 on_error="raise",
                 **kwargs,
             )
+        except FileNotFoundError as exc:
+            # The folder this call started from is absent. Arrow says
+            # FileNotFoundError for that, and an empty prefix must stay
+            # "No files matched". A missing folder under a real prefix still
+            # fails the run.
+            if nested:
+                raise _refuse_listing(exc) from exc
+            return
         except OSError as exc:
             raise _refuse_listing(exc) from exc
+        finally:
+            self._walk_depth -= 1
 
 
 def _endpoint_override(endpoint_url: str) -> tuple[str, str]:

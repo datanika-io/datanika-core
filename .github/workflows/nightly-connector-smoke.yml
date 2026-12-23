@@ -308,14 +308,6 @@ jobs:
             exit "$rc"
           fi
 
-      - name: Keep the smoke junit for the public status file
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-junit
-          path: smoke-junit.xml
-          if-no-files-found: warn
-
       - name: Telegram alert on failure
         if: failure()
         env:
@@ -328,6 +320,16 @@ jobs:
             --data-urlencode "chat_id=1201995" \
             --data-urlencode "text=${TEXT}" \
             --data-urlencode "parse_mode=HTML"
+
+      # After the alert: an always() upload before a job-level failure() page
+      # makes a failed upload look like a failed probe (core#873).
+      - name: Keep the smoke junit for the public status file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-junit
+          path: smoke-junit.xml
+          if-no-files-found: warn
 
   # Oracle runs in its own job with an ephemeral XE service container, isolated
   # from the SaaS probes above so an Oracle image/boot hiccup can't mask a real
@@ -421,14 +423,6 @@ jobs:
           -v --tb=short -k oracle
           --junitxml=oracle-junit.xml
 
-      - name: Keep the Oracle junit for the public status file
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: oracle-junit
-          path: oracle-junit.xml
-          if-no-files-found: warn
-
       - name: Telegram alert on failure
         if: failure()
         env:
@@ -441,6 +435,15 @@ jobs:
             --data-urlencode "chat_id=1201995" \
             --data-urlencode "text=${TEXT}" \
             --data-urlencode "parse_mode=HTML"
+
+      # After the alert, same reason as the smoke job (core#873).
+      - name: Keep the Oracle junit for the public status file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-junit
+          path: oracle-junit.xml
+          if-no-files-found: warn
 
   # Public per-connector status (core#1777). Runs even when a probe failed,
   # because a failed HubSpot night is exactly the result the JSON must carry.

@@ -196,10 +196,16 @@ def reap_runs_whose_heartbeat_stopped(
         if result.rowcount != 1:
             continue
         claimed += 1
-        run = session.get(Run, run_id)
+        # The claim above does not refresh the identity map. Re-read by id and
+        # org: a bare session.get(Run, run_id) is another tenant's row until the
+        # org is in the statement (core#732).
+        run = session.execute(
+            select(Run)
+            .where(Run.id == run_id, Run.org_id == org_id)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
         if run is None:
             continue
-        session.refresh(run)
         from datanika.hooks import announce
         from datanika.services.downstream_starter import note_terminal_run
 

@@ -200,7 +200,10 @@ class TestTheSkeletonIsApplicationChromeAndNothingElse:
         )
 
     def test_it_offsets_the_content_area_by_the_rail(self):
-        margins = {_style(n).get("marginLeft") for n in _walk(app_shell_skeleton())}
+        margins = {
+            _style(n).get("marginInlineStart") or _style(n).get("marginLeft")
+            for n in _walk(app_shell_skeleton())
+        }
         assert "240px" in margins
 
     def test_the_skeleton_offers_no_navigation(self):

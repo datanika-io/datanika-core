@@ -152,10 +152,10 @@ def sidebar() -> rx.Component:
             height="100vh",
         ),
         width="240px",
-        border_right="1px solid var(--gray-a5)",
+        border_inline_end="1px solid var(--gray-a5)",
         bg="var(--gray-a2)",
         position="fixed",
-        left="0",
+        inset_inline_start="0",
         top="0",
     )
 
@@ -358,10 +358,10 @@ def app_shell_skeleton() -> rx.Component:
                 height="100vh",
             ),
             width="240px",
-            border_right="1px solid var(--gray-a5)",
+            border_inline_end="1px solid var(--gray-a5)",
             bg="var(--gray-a2)",
             position="fixed",
-            left="0",
+            inset_inline_start="0",
             top="0",
         ),
         rx.box(
@@ -372,7 +372,7 @@ def app_shell_skeleton() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            margin_left="240px",
+            margin_inline_start="240px",
             padding="24px",
             width="calc(100% - 240px)",
         ),
@@ -423,7 +423,7 @@ def connection_lost_banner() -> rx.Component:
             text_align="center",
             position="fixed",
             top="0",
-            left="0",
+            inset_inline_start="0",
             z_index="1000",
         )
     )
@@ -478,7 +478,7 @@ def page_layout(*children, title: rx.Var[str] | str = "") -> rx.Component:
                         spacing="4",
                         width="100%",
                     ),
-                    margin_left="240px",
+                    margin_inline_start="240px",
                     padding="24px",
                     width="calc(100% - 240px)",
                 ),

@@ -53,7 +53,13 @@ class TestAppSurfacesHaveOneMain:
         assert len(navs) == 1
         assert any("landmark-marker" in str(node) for node in _walk(mains[0]))
         assert _tagged(navs[0], "main") == []
-        assert _style(mains[0]).get("marginLeft") == "240px"
+        main_style = _style(mains[0])
+        # The rail offset follows document direction (core#1774): LTR uses the
+        # inline-start edge, which is the left edge in the default locale.
+        assert (
+            main_style.get("marginInlineStart") == "240px"
+            or main_style.get("marginLeft") == "240px"
+        )
         assert _style(navs[0]).get("position") == "fixed"
         assert _style(navs[0]).get("width") == "240px"
 

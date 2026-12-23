@@ -1,8 +1,17 @@
 """i18n state — locale selection and reactive translations dict."""
 
+import json
+
 import reflex as rx
 
-from datanika.i18n import DEFAULT_LOCALE, LOCALE_NAMES, SUPPORTED_LOCALES, get_translations
+from datanika.i18n import (
+    DEFAULT_LOCALE,
+    LOCALE_NAMES,
+    SUPPORTED_LOCALES,
+    document_dir,
+    document_lang,
+    get_translations,
+)
 
 # One year. The reset link is opened later, often after the tab that chose the
 # language is gone, and a users.locale column does not exist yet on /signup.
@@ -31,14 +40,23 @@ class I18nState(rx.State):
     def locale_label(self) -> str:
         return LOCALE_NAMES.get(self.locale, LOCALE_NAMES[DEFAULT_LOCALE])
 
-    def set_locale(self, locale: str) -> None:
+    @rx.var
+    def document_lang(self) -> str:
+        return document_lang(self.locale)
+
+    @rx.var
+    def document_dir(self) -> str:
+        return document_dir(self.locale)
+
+    def set_locale(self, locale: str):
         code = locale_code(locale)
         if code is None:
             return
         self.locale = code
         self.translations = get_translations(code)
+        return _apply_document_locale(code)
 
-    def ensure_loaded(self) -> None:
+    def ensure_loaded(self):
         """Re-fetch translations for the current locale.
 
         Picks up keys registered after import time (e.g. cloud plugin).
@@ -51,3 +69,12 @@ class I18nState(rx.State):
         if code != self.locale:
             self.locale = code
         self.translations = get_translations(code)
+        return _apply_document_locale(code)
+
+
+def _apply_document_locale(code: str):
+    """Set document lang/dir in the same turn as the locale change (SPEC §6.1)."""
+    payload = json.dumps(document_lang(code))
+    return rx.call_script(
+        "window.datanikaApplyDocumentLocale && window.datanikaApplyDocumentLocale(" + payload + ")"
+    )

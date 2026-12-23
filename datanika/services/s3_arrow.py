@@ -1,5 +1,6 @@
 """Adapt S3 connection settings to Arrow's filesystem without s3fs."""
 
+import re
 from urllib.parse import urlsplit
 
 from fsspec.implementations.arrow import ArrowFSWrapper
@@ -11,32 +12,77 @@ _ACCESS_DENIED = "Access was denied. Nothing was read."
 _BUCKET_MISSING = "The bucket was not found. Nothing was read."
 _LISTING_FAILED = "The listing failed, so the run stopped. Nothing was read."
 
+# Arrow quotes the bucket and key. errno quotes the path. Those values can
+# contain the same letters as an AWS error code, so they are not searched.
+_QUOTED_VALUE = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""")
+_S3_URI = re.compile(r"\bs3://[^\s'\"]+", re.IGNORECASE)
+_SLASH_PATH = re.compile(r"(?<![:/\w.-])[\w.-]+(?:/[\w.-]*)+")
+
+_BUCKET_MISSING_RE = re.compile(
+    r"\b(?:"
+    r"no[\s_-]*such[\s_-]*bucket|"
+    r"specified[\s_-]*bucket[\s_-]*does[\s_-]*not[\s_-]*exist|"
+    r"bucket[\s_-]*does[\s_-]*not[\s_-]*exist"
+    r")\b",
+    re.IGNORECASE,
+)
+_ACCESS_DENIED_RE = re.compile(
+    r"\b(?:"
+    r"access[\s_-]*denied|"
+    r"invalid[\s_-]*access[\s_-]*key(?:[\s_-]*id)?|"
+    r"signature[\s_-]*does[\s_-]*not[\s_-]*match|"
+    r"expired[\s_-]*token|"
+    r"forbidden"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _structured_error_code(exc: BaseException) -> str | None:
+    """The AWS-style error code, when the exception carries one."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        error = response.get("Error")
+        if isinstance(error, dict):
+            code = error.get("Code")
+            if isinstance(code, str) and code.strip():
+                return code
+    for attr in ("code", "error_code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _message_without_request_values(exc: BaseException) -> str:
+    """The transport text with bucket names, object paths, and URIs removed."""
+    text = str(exc)
+    for attr in ("filename", "filename2"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, str) and value:
+            text = text.replace(value, " ")
+    text = _QUOTED_VALUE.sub(" ", text)
+    text = _S3_URI.sub(" ", text)
+    return _SLASH_PATH.sub(" ", text)
+
 
 def _named_refusal(exc: BaseException) -> str | None:
-    """A bucket or key sentence, when the transport text names one of those.
+    """A bucket or key sentence, when the error code or message names one of those.
 
+    Matching reads a structured error code when the transport provides one, and
+    otherwise the message with bucket, path, and other request values removed.
+    Tokens are matched on word boundaries so a name cannot impersonate a code.
     The raw text can echo the request, so the caller shows only the sentence.
     """
-    compact = str(exc).lower().replace("_", "").replace("-", "").replace(" ", "")
-    if any(
-        token in compact
-        for token in (
-            "nosuchbucket",
-            "specifiedbucketdoesnotexist",
-            "bucketdoesnotexist",
-        )
-    ):
+    parts = []
+    structured = _structured_error_code(exc)
+    if structured is not None:
+        parts.append(structured)
+    parts.append(_message_without_request_values(exc))
+    text = " ".join(parts)
+    if _BUCKET_MISSING_RE.search(text):
         return _BUCKET_MISSING
-    if any(
-        token in compact
-        for token in (
-            "accessdenied",
-            "invalidaccesskey",
-            "signaturedoesnotmatch",
-            "expiredtoken",
-            "forbidden",
-        )
-    ):
+    if _ACCESS_DENIED_RE.search(text):
         return _ACCESS_DENIED
     return None
 

@@ -273,3 +273,76 @@ def test_s3_connection_test_reports_the_listing_refusal():
         )
     assert ok is False
     assert text == message
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Path does not exist 'forbidden-bucket/no-such-prefix/'",
+        "Path does not exist 'AccessDenied/csv/'",
+        "[Errno 2] No such file or directory: 'no-such-bucket/csv/'",
+        "Path does not exist 'probe-bucket/access-denied/'",
+        "Path does not exist 'probe-bucket/NoSuchBucket/'",
+        "Path does not exist 'probe-bucket/forbidden/'",
+    ],
+)
+def test_a_missing_prefix_whose_name_contains_an_error_token_stays_empty(message):
+    """A bucket or folder name is not an AWS error code.
+
+    ``forbidden``, ``AccessDenied`` and ``no-such-bucket`` are legal in a path.
+    A missing prefix that happens to use one of those names is still empty.
+    """
+    fs = _Listing(lambda _path: FileNotFoundError(message))
+    assert fs.glob("bucket/*.csv", detail=True) == {}
+
+
+def test_a_listing_failure_is_not_renamed_by_a_token_in_the_path():
+    fs = _Listing(
+        lambda _path: OSError(
+            "When listing objects under key 'forbidden/' in bucket 'ok': connection reset"
+        )
+    )
+    with pytest.raises(UserFacingError, match="listing failed") as caught:
+        fs.glob("bucket/*.csv", detail=True)
+    assert "denied" not in str(caught.value).lower()
+    assert "not found" not in str(caught.value).lower()
+
+
+def test_an_arrow_access_denied_still_matches_when_the_path_contains_a_token():
+    fs = _Listing(
+        lambda _path: OSError(
+            "When listing objects under key 'forbidden/' in bucket 'no-such-bucket-archive': "
+            "AWS Error ACCESS_DENIED during ListObjectsV2 operation: Access Denied"
+        )
+    )
+    with pytest.raises(UserFacingError, match="denied") as caught:
+        fs.glob("bucket/*.csv", detail=True)
+    text = str(caught.value)
+    assert "access" in text.lower()
+    assert "no files matched" not in text.lower()
+    assert "bucket was not found" not in text.lower()
+
+
+def test_an_arrow_missing_bucket_still_matches_when_the_path_contains_a_token():
+    fs = _Listing(
+        lambda _path: OSError(
+            "When listing objects under key 'forbidden/' in bucket 'missing': "
+            "AWS Error NO_SUCH_BUCKET during ListObjectsV2 operation: "
+            "The specified bucket does not exist"
+        )
+    )
+    with pytest.raises(UserFacingError, match="not found") as caught:
+        fs.glob("missing/*.csv", detail=True)
+    text = str(caught.value)
+    assert "bucket" in text.lower()
+    assert "no files matched" not in text.lower()
+    assert "denied" not in text.lower()
+
+
+def test_a_structured_access_denied_code_matches_without_the_path():
+    class _CodedError(OSError):
+        response = {"Error": {"Code": "AccessDenied"}}
+
+    fs = _Listing(lambda _path: _CodedError("listing refused for 'plain-bucket/csv/'"))
+    with pytest.raises(UserFacingError, match="denied"):
+        fs.glob("bucket/*.csv", detail=True)

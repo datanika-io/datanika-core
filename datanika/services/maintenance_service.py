@@ -23,7 +23,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from datanika.models.run import NON_TERMINAL_RUN_STATUSES, Run, RunStatus
@@ -92,6 +92,17 @@ def cleanup_orphaned_dlt_dirs(
 #: the number, not the existence.
 CANCELLING_REAP_AFTER_MINUTES = 15
 
+#: Five missed one-minute heartbeats. A live worker writes ``heartbeat_at`` about once a
+#: minute from outside the engine call, so a long dlt or dbt call is not stale. NULL is
+#: never selected: that row was started by code which does not write a heartbeat (core#1764).
+HEARTBEAT_STALE_AFTER = timedelta(minutes=5)
+
+WORKER_STOPPED = (
+    "This run stopped because its worker stopped sending a heartbeat. "
+    "Rows already written are still in the destination. "
+    "Nothing was restarted automatically."
+)
+
 
 def reap_stuck_cancelling_runs(session: Session, after_minutes: int | None = None) -> int:
     """Terminate runs whose worker never acknowledged the stop (`SPEC_RUN_CANCELLATION` §3.1).
@@ -134,6 +145,82 @@ def reap_stuck_cancelling_runs(session: Session, after_minutes: int | None = Non
         run.logs = bound_run_logs(combined)
     session.flush()
     return len(stuck)
+
+
+def reap_runs_whose_heartbeat_stopped(
+    session: Session, *, stale_after: timedelta | None = None
+) -> int:
+    """Fail a running run whose worker stopped writing ``heartbeat_at`` (core#1764).
+
+    A redelivered message no longer restarts a running row, so a dead worker would
+    otherwise leave it running forever and block the node's later automatic starts.
+    The message says the worker stopped, that rows already written are still in the
+    destination, and that nothing was restarted. A NULL heartbeat is not a stopped
+    one.
+    """
+    window = HEARTBEAT_STALE_AFTER if stale_after is None else stale_after
+    cutoff = datetime.now(UTC) - window
+    stuck = session.execute(
+        select(Run.id, Run.org_id).where(
+            Run.status == RunStatus.RUNNING,
+            Run.heartbeat_at.is_not(None),
+            Run.heartbeat_at < cutoff,
+            Run.deleted_at.is_(None),
+        )
+    ).all()
+    # The SELECT and the write are not one statement. A run can finish in that
+    # gap, and fail_run would then rewrite SUCCESS because it only refuses a
+    # cancel. Claim the row with the same predicate, and announce only that claim.
+    claimed = 0
+    logs = bound_run_logs(WORKER_STOPPED)
+    for run_id, org_id in stuck:
+        result = session.execute(
+            update(Run)
+            .where(
+                Run.id == run_id,
+                Run.org_id == org_id,
+                Run.status == RunStatus.RUNNING,
+                Run.heartbeat_at.is_not(None),
+                Run.heartbeat_at < cutoff,
+                Run.deleted_at.is_(None),
+            )
+            .values(
+                status=RunStatus.FAILED,
+                finished_at=datetime.now(UTC),
+                error_message=WORKER_STOPPED,
+                logs=logs,
+                updated_at=datetime.now(UTC),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            continue
+        claimed += 1
+        # The claim above does not refresh the identity map. Re-read by id and
+        # org: a bare session.get(Run, run_id) is another tenant's row until the
+        # org is in the statement (core#732).
+        run = session.execute(
+            select(Run)
+            .where(Run.id == run_id, Run.org_id == org_id)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        if run is None:
+            continue
+        from datanika.hooks import announce
+        from datanika.services.downstream_starter import note_terminal_run
+
+        note_terminal_run(session, run)
+        announce(
+            "run.failed",
+            session=session,
+            org_id=run.org_id,
+            run_id=run.id,
+            status=RunStatus.FAILED.value,
+            error_message=WORKER_STOPPED,
+            target_type=getattr(run.target_type, "value", run.target_type),
+            target_id=run.target_id,
+        )
+    return claimed
 
 
 def _extract_run_id(dirname: str) -> int | None:

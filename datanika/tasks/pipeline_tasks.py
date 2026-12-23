@@ -11,6 +11,7 @@ from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection
 from datanika.models.dependency import NodeType
 from datanika.models.pipeline import DbtCommand, Pipeline, PipelineStatus
+from datanika.models.run import RunStatus
 from datanika.models.transformation import Transformation
 from datanika.models.user import Organization
 from datanika.services.catalog_service import CatalogService
@@ -218,12 +219,8 @@ def run_pipeline(
 
         session = get_sync_session()
 
-    if encryption is None:
-        from datanika.config import settings
-
-        encryption = EncryptionService(settings.credential_encryption_key)
-
     held_secrets = None
+    beating = None
     try:
         # core#657 §7 2a, the pre-flight checkpoint — before the quota gate (see run_upload).
         if execution_service.skip_if_cancelled(session, org_id, run_id):
@@ -231,14 +228,27 @@ def run_pipeline(
                 session.commit()
             return
 
-        # Check run quota before starting (cloud plugin may block).
-        # Load the pipeline first so we can pass a cheap prediction
+        # core#1764. Claim before the quota gate and before the pipeline row is
+        # loaded. A redelivery must not fail this run, and a missing pipeline is
+        # not an error on that path.
+        from datanika.tasks.delivery import leave_without_starting
+
+        run = get_org_run(session, org_id, run_id)
+        if run is None or run.status != RunStatus.PENDING:
+            leave_without_starting(session, org_id, run_id, run, own_session=own_session)
+            return
+        started = execution_service.start_run(session, org_id, run_id)
+        if started is None or started.status != RunStatus.RUNNING:
+            leave_without_starting(session, org_id, run_id, started, own_session=own_session)
+            return
+
+        # Quota only after this delivery owns the claim.
+        # Load the pipeline so we can pass a cheap prediction
         # (Path A in datanika-cloud/docs/billing_contract.md). Falls
         # back to Path B (predicted_runs=None) for fan-out / custom
         # selectors where the static model list under-counts.
         from datanika.hooks import emit as _emit_hook
 
-        run = get_org_run(session, org_id, run_id)
         pipeline = session.execute(
             select(Pipeline).where(Pipeline.id == run.target_id, Pipeline.org_id == org_id)
         ).scalar_one()
@@ -255,10 +265,16 @@ def run_pipeline(
             org_id=org_id,
             predicted_runs=predicted,
         )
-
-        execution_service.start_run(session, org_id, run_id)
         if own_session:
             session.commit()
+
+        # core#1764. Profiles, model files and clean_target sit under the tick.
+        # The claim already wrote heartbeat_at, and the sweep's window is five
+        # minutes.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
 
         dst_conn = get_org_connection(session, org_id, pipeline.destination_connection_id)
         if dst_conn is None:
@@ -266,6 +282,10 @@ def run_pipeline(
                 f"Destination connection {pipeline.destination_connection_id} is not "
                 f"available to org {org_id}"
             )
+        if encryption is None:
+            from datanika.config import settings
+
+            encryption = EncryptionService(settings.credential_encryption_key)
         dst_config = encryption.decrypt(dst_conn.config_encrypted)
         # core#1460: from here on, nothing this run stores carries the connection's secrets.
         held_secrets = hold_run_secrets(dst_config)
@@ -401,6 +421,8 @@ def run_pipeline(
             )
 
     finally:
+        if beating is not None:
+            beating.__exit__(None, None, None)
         # core#1460: stop redacting with this run's connection secrets once nothing more is stored.
         if held_secrets is not None:
             release_run_secrets(held_secrets)
@@ -408,24 +430,58 @@ def run_pipeline(
             session.close()
 
 
-@celery_app.task(bind=True, name="datanika.run_pipeline", max_retries=60)
-def run_pipeline_task(self, run_id: int, org_id: int, scheduled: bool = False):
+@celery_app.task(bind=True, name="datanika.run_pipeline", max_retries=None)
+def run_pipeline_task(
+    self,
+    run_id: int,
+    org_id: int,
+    scheduled: bool = False,
+    slot_attempts: int = 0,
+    dep_attempts: int = 0,
+    dep_unsatisfied_at: str | None = None,
+    dep_in_progress_at: str | None = None,
+):
     """Celery entry point for dbt pipeline execution."""
+    from datanika.tasks.delivery import duplicate_delivery
+    from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
+    if duplicate_delivery(org_id, run_id):
+        return
+
     if scheduled:
         from datanika.tasks.dependency_helpers import check_deps_or_retry
 
-        check_deps_or_retry(self, run_id, org_id, NodeType.PIPELINE)
+        check_deps_or_retry(
+            self,
+            run_id,
+            org_id,
+            NodeType.PIPELINE,
+            dep_attempts=dep_attempts,
+            dep_unsatisfied_at=dep_unsatisfied_at,
+            dep_in_progress_at=dep_in_progress_at,
+            retry_kwargs=wait_kwargs(
+                run_id=run_id,
+                org_id=org_id,
+                scheduled=scheduled,
+                slot_attempts=slot_attempts,
+                dep_attempts=dep_attempts,
+                dep_unsatisfied_at=dep_unsatisfied_at,
+                dep_in_progress_at=dep_in_progress_at,
+            ),
+        )
 
-    from datanika.services.concurrency_service import acquire, release
-
-    if not acquire(org_id):
-        raise self.retry(countdown=30, max_retries=60)
-    try:
-        run_pipeline(run_id=run_id, org_id=org_id)
-    finally:
-        release(org_id)
     # core#1352: a run that ended FAILED must not end its task as a Celery SUCCESS. This also
     # covers `run_pipeline`'s non-exception failure branch (dbt reporting `success: False`).
-    from datanika.tasks.run_outcome import raise_if_run_failed
-
-    raise_if_run_failed(org_id, run_id, "pipeline")
+    run_when_slot_available(
+        self,
+        kind="pipeline",
+        body=lambda: run_pipeline(run_id=run_id, org_id=org_id),
+        run_id=run_id,
+        org_id=org_id,
+        scheduled=scheduled,
+        slot_attempts=slot_attempts,
+        dep_attempts=dep_attempts,
+        # The dependency check has returned. A slot retry must not carry its clocks.
+        dep_unsatisfied_at=None,
+        dep_in_progress_at=None,
+    )

@@ -12,12 +12,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import datanika.ui.state.run_state as run_state_module
+from datanika.i18n import get_translations
 from datanika.models.dependency import NodeType
 from datanika.models.user import Organization
 from datanika.services.execution_service import ExecutionService
 from datanika.ui.pages import runs as runs_page
 from datanika.ui.state.run_state import RunState
 from tests.test_ui.test_models_empty_state_after_a_load import _session_patch
+
+_EN = get_translations("en")
 
 
 class _St:
@@ -38,6 +41,7 @@ class _St:
         return SimpleNamespace(
             current_org=SimpleNamespace(id=self._org_id),
             current_user=SimpleNamespace(id=1),
+            translations=_EN,
         )
 
 

@@ -10,6 +10,7 @@ from datanika.errors import UserFacingError
 from datanika.models.catalog_entry import CatalogEntryType
 from datanika.models.connection import Connection
 from datanika.models.dependency import NodeType
+from datanika.models.run import RunStatus
 from datanika.models.transformation import Transformation
 from datanika.models.user import Organization
 from datanika.services.catalog_service import CatalogService
@@ -104,6 +105,7 @@ def run_transformation(
         session = get_sync_session()
 
     held_secrets = None
+    beating = None
     try:
         # core#657 §7 2a, the pre-flight checkpoint — before the quota gate (see run_upload).
         if execution_service.skip_if_cancelled(session, org_id, run_id):
@@ -111,16 +113,31 @@ def run_transformation(
                 session.commit()
             return
 
-        # Check run quota before starting (cloud plugin may block).
+        # core#1764. Claim before the quota gate. A redelivery must not fail this run.
+        from datanika.tasks.delivery import leave_without_starting
+
+        run = get_org_run(session, org_id, run_id)
+        if run is None or run.status != RunStatus.PENDING:
+            leave_without_starting(session, org_id, run_id, run, own_session=own_session)
+            return
+        started = execution_service.start_run(session, org_id, run_id)
+        if started is None or started.status != RunStatus.RUNNING:
+            leave_without_starting(session, org_id, run_id, started, own_session=own_session)
+            return
+
         # Standalone transformations are Path A with predicted_runs=1,
         # per datanika-cloud/docs/billing_contract.md.
         from datanika.hooks import emit
 
         emit("run.before_execute", session=session, org_id=org_id, predicted_runs=1)
-
-        execution_service.start_run(session, org_id, run_id)
         if own_session:
             session.commit()
+
+        # core#1764. Writing the model and clean_target sit under the tick.
+        from datanika.tasks.run_heartbeat import heartbeat_while_working
+
+        beating = heartbeat_while_working(org_id, run_id)
+        beating.__enter__()
 
         run = get_org_run(session, org_id, run_id)
         transformation = session.execute(
@@ -260,6 +277,8 @@ def run_transformation(
             )
 
     finally:
+        if beating is not None:
+            beating.__exit__(None, None, None)
         # core#1460: stop redacting with this run's connection secrets once nothing more is stored.
         if held_secrets is not None:
             release_run_secrets(held_secrets)
@@ -267,26 +286,60 @@ def run_transformation(
             session.close()
 
 
-@celery_app.task(bind=True, name="datanika.run_transformation", max_retries=60)
-def run_transformation_task(self, run_id: int, org_id: int, scheduled: bool = False):
+@celery_app.task(bind=True, name="datanika.run_transformation", max_retries=None)
+def run_transformation_task(
+    self,
+    run_id: int,
+    org_id: int,
+    scheduled: bool = False,
+    slot_attempts: int = 0,
+    dep_attempts: int = 0,
+    dep_unsatisfied_at: str | None = None,
+    dep_in_progress_at: str | None = None,
+):
     """Celery entry point for transformation execution."""
+    from datanika.tasks.delivery import duplicate_delivery
+    from datanika.tasks.slot_wait import run_when_slot_available, wait_kwargs
+
+    if duplicate_delivery(org_id, run_id):
+        return
+
     if scheduled:
         from datanika.models.dependency import NodeType
         from datanika.tasks.dependency_helpers import check_deps_or_retry
 
-        check_deps_or_retry(self, run_id, org_id, NodeType.TRANSFORMATION)
+        check_deps_or_retry(
+            self,
+            run_id,
+            org_id,
+            NodeType.TRANSFORMATION,
+            dep_attempts=dep_attempts,
+            dep_unsatisfied_at=dep_unsatisfied_at,
+            dep_in_progress_at=dep_in_progress_at,
+            retry_kwargs=wait_kwargs(
+                run_id=run_id,
+                org_id=org_id,
+                scheduled=scheduled,
+                slot_attempts=slot_attempts,
+                dep_attempts=dep_attempts,
+                dep_unsatisfied_at=dep_unsatisfied_at,
+                dep_in_progress_at=dep_in_progress_at,
+            ),
+        )
 
-    from datanika.services.concurrency_service import acquire, release
-
-    if not acquire(org_id):
-        raise self.retry(countdown=30, max_retries=60)
-    try:
-        run_transformation(run_id=run_id, org_id=org_id)
-    finally:
-        release(org_id)
     # core#1352: a run that ended FAILED must not end its task as a Celery SUCCESS. This covers a
     # dbt model that failed without raising only since core#1361: before that, such a run was
     # recorded SUCCESS, so this check had nothing to see.
-    from datanika.tasks.run_outcome import raise_if_run_failed
-
-    raise_if_run_failed(org_id, run_id, "transformation")
+    run_when_slot_available(
+        self,
+        kind="transformation",
+        body=lambda: run_transformation(run_id=run_id, org_id=org_id),
+        run_id=run_id,
+        org_id=org_id,
+        scheduled=scheduled,
+        slot_attempts=slot_attempts,
+        dep_attempts=dep_attempts,
+        # The dependency check has returned. A slot retry must not carry its clocks.
+        dep_unsatisfied_at=None,
+        dep_in_progress_at=None,
+    )

@@ -29,6 +29,26 @@ class MaintenanceError(RuntimeError):
     """
 
 
+@celery_app.task(name="datanika.reap_dead_heartbeats")
+def reap_dead_heartbeats_task() -> int:
+    """Fail running rows whose worker stopped heartbeating (core#1764).
+
+    Not part of ``run_maintenance``. That task's failure raises and would skip
+    this, and core#1000 keeps run history out of the hourly sweep. A heartbeat
+    is liveness, not retention.
+    """
+    from datanika.db import get_sync_session
+    from datanika.services.maintenance_service import reap_runs_whose_heartbeat_stopped
+
+    session = get_sync_session()
+    try:
+        found = reap_runs_whose_heartbeat_stopped(session)
+        session.commit()
+        return found
+    finally:
+        session.close()
+
+
 @celery_app.task(name="datanika.run_maintenance")
 def run_maintenance_task() -> dict:
     """Hourly maintenance: clean orphaned dlt dirs, dbt artifacts, archives, spent tokens.

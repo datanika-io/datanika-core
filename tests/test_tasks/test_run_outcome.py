@@ -140,8 +140,9 @@ def test_control_a_run_that_did_not_fail_ends_its_task_in_success(
 
 @pytest.mark.parametrize(("task", "inner_path", "node_type"), TASKS)
 def test_a_failed_run_is_not_retried(task, inner_path, node_type, run_for, db_session, monkeypatch):
-    """AC4. These tasks declare `max_retries=60` for the concurrency gate. A run failure that now
-    raises must end the task, not start re-running the body."""
+    """AC4. A run failure that raises must end the task, not start re-running the body. The slot
+    and dependency waits keep their own counters, so these tasks no longer declare a Celery
+    `max_retries` that both waits used to share."""
     org, run = run_for(node_type)
     calls: list = []
     monkeypatch.setattr(inner_path, _inner_that_ends(db_session, RunStatus.FAILED, calls))

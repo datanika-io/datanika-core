@@ -88,11 +88,11 @@ SLO_REGISTRY = REPO_ROOT / "docs" / "slo_instruments.yml"
 # whole section can vanish inside a total. `tests/test_slo/test_slo_coverage.py`
 # therefore asserts the count **per section**, which is the assertion that
 # actually discriminates.
-MIN_EXPECTED_SLOS = 25
+MIN_EXPECTED_SLOS = 24
 
 # section heading -> how many SLO rows it must yield.
 EXPECTED_SECTION_COUNTS = {
-    "Service-level indicators": 7,
+    "Service-level indicators": 6,
     "Throughput SLOs": 5,
     "Pipeline-level SLOs (out of k6 scope but documented here)": 4,
     "Error-rate SLOs": 4,

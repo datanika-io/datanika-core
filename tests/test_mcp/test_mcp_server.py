@@ -136,6 +136,30 @@ class TestReadToolsCallClient:
         mock_client.list_connections.assert_awaited_once()
         assert '"items"' in result
 
+    async def test_list_runs_returns_the_api_body_unchanged(self):
+        import json
+
+        import datanika_mcp.server as srv
+
+        body = {
+            "items": [
+                {
+                    "id": 7,
+                    "status": "pending",
+                    "waiting_for": ["orders"],
+                    "waiting_until": "2026-12-23T03:00:00+00:00",
+                }
+            ]
+        }
+        mock_client = AsyncMock()
+        mock_client.list_runs.return_value = body
+        srv._client = mock_client
+
+        result = await srv.list_runs()
+
+        mock_client.list_runs.assert_awaited_once()
+        assert json.loads(result) == body
+
     async def test_get_run_logs_calls_client(self):
         import datanika_mcp.server as srv
 

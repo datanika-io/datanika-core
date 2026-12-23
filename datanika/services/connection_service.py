@@ -1510,6 +1510,7 @@ class ConnectionService:
             DEFAULT_FILE_GLOBS,
             describe_empty_file_match,
         )
+        from datanika.services.s3_arrow import credentials_for_s3_filesystem
 
         location = config.get("bucket_url") or config.get("path") or ""
         if not location:
@@ -1521,13 +1522,20 @@ class ConnectionService:
         file_glob = DEFAULT_FILE_GLOBS.get(connection_type.value, "*")
 
         kwargs = {"bucket_url": location, "file_glob": file_glob}
-        if connection_type == ConnectionType.S3:
-            credentials = {k: v for k, v in config.items() if k in AWS_CREDENTIAL_KEYS}
-            if credentials:
-                kwargs["credentials"] = credentials
 
         try:
+            if connection_type == ConnectionType.S3:
+                credentials = {k: v for k, v in config.items() if k in AWS_CREDENTIAL_KEYS}
+                # Same adapter as the loader: a credentials dict makes dlt import s3fs.
+                adapted = credentials_for_s3_filesystem(location, credentials)
+                if adapted:
+                    kwargs["credentials"] = adapted
             first = next(iter(filesystem(**kwargs)), None)
+        except UserFacingError as exc:
+            # The loader raises this same sentence. A generic credentials line
+            # would send the user to a different cause than the run.
+            logger.warning("File-source connection test failed for %s: %s", location, exc)
+            return False, str(exc)
         except Exception as exc:
             logger.warning("File-source connection test failed for %s: %s", location, exc)
             # D2 / AC5: a **local** file source has no credentials. Telling its

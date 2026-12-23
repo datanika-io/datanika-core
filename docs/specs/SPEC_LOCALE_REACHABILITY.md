@@ -1,7 +1,7 @@
 # SPEC — Locale: reachable where it matters, and consistent within a screen
 
-**Author:** Product · **Status:** contract, ready for Engineering · **Written:** 2026-09-07
-**Binds:** Engineering. **Source of truth for:** [core#696], [core#695].
+**Author:** Product · **Status:** contract, ready for Engineering · **Written:** 2026-09-07 · **Amended:** 2026-12-23 (§6)
+**Binds:** Engineering. **Source of truth for:** [core#696], [core#695], [core#1774].
 **Verified against:** `origin/master` @ `fe0a9823` (production) and `origin/dev` @ `fe0a9823`,
 fetched 2026-09-07. Every count below was measured on those trees.
 
@@ -203,7 +203,7 @@ deliberate edit rather than a silent pass.
   it says nothing about whether a Cyrillic sentence is *good Serbian*. Say that plainly rather than
   letting a green guard read as a quality claim.
 - **A tenth locale (`sr-Latn`), or dropping any locale.**
-- **RTL layout for `ar`.** Present in the file, unaudited as a rendering question, out of scope.
+- **RTL layout for `ar`.** No longer in this list. The decision is §6 (2026-12-23, [core#1774]).
 - **Translating placeholders and status enums.** `WORKFLOW_RULES` §6 says skip; the 74 "untranslated"
   Serbian values are that rule working.
 
@@ -225,11 +225,57 @@ tree; it can only be shown green against the new code. **Arm it the other way**:
 delete the persistence and require the test to fail. A test that has only ever passed has not been
 shown able to fail.
 
+⚠️ **2026-12-23.** The claim that nothing today can produce a persisted locale describes the tree this section was written against. `I18nState.locale` now persists. §6 reads that preference and does not add another.
+
 ⚠️ And assert the property a **user** has, not the storage: *"a second, cold state session renders
 Serbian"*, never *"a cookie named `locale` exists"*. The second passes for a cookie nothing reads —
 which is [core#646]'s defect exactly, a value set under a name the consumer never asked for.
+
+---
+
+## §6 — [core#1774]: document language, and Arabic right to left (2026-12-23)
+
+QA measured this on production on 2026-12-23, on `/confirm-email-change`: the text was Arabic, the document `lang` stayed `en`, `dir` was empty, and no element had computed direction `rtl`. Nothing in `datanika/` on `dev` at `246122be05290c7e388939bfaad8105202796962` sets either one: there is no `documentElement`, no `html_lang`, and no direction value `rtl`. The locale value itself already persists on `I18nState.locale`. The nine codes in `SUPPORTED_LOCALES` are `en`, `ru`, `el`, `de`, `fr`, `es`, `zh`, `ar`, `sr`.
+
+### 6.1 · Document language, all nine locales
+
+The document `lang` is the locale the user has chosen, using that locale's existing code. Serbian stays `sr` and stays Cyrillic. This section does not add `sr-Latn` or a regional Chinese code.
+
+Choosing a locale sets `lang` to that code. Choosing another locale changes `lang` without a reload. A reload keeps the code already stored. This part does not depend on the direction decision. Both parts are in this contract, and neither waits on a second product pass.
+
+### 6.2 · Arabic lays every page out right to left
+
+The scope is every page the app renders, signed out and signed in. For `ar`, the document `dir` is `rtl`. For the other eight locales, the document `dir` is `ltr`. Choosing Arabic sets `rtl`. Choosing any other locale removes it. A reload keeps the direction that matches the locale still in force.
+
+The signed-in product is where the Arabic strings do the work, and the measured page is one a person opens from email before the rest of the app. A signed-out-only slice would leave the product they came to use in the broken direction. One document setting covers every route.
+
+`/oauth/consent` is one of those pages. This spec does not change its copy or its controls. Language and direction come from the document, as they do on every other route.
+
+This change adds no cookie, no column, and no new stored category. It reads the locale preference that already exists. `/privacy`, `/trust`, and `/dpa` are not part of this change.
+
+### 6.3 · What stays left to right inside an Arabic page
+
+These stay left to right, each as its own run, so the Arabic around them does not reorder them:
+
+- code, inline and in a block
+- a SQL statement, including the statement in an editor
+- a cron expression
+- schema, table, column, model, macro, and package identifiers
+- connection strings, hostnames, URLs, and file paths
+- JSON, and an API key shown to the user
+- numbers that are values: a count, a price, a byte size, a duration, a raw id, a run id, and an ISO timestamp
+
+A translated sentence stays right to left. A number from the list above may sit inside that sentence and still read left to right. A name the user wrote in Arabic stays in the Arabic sentence. A name from the identifier list stays left to right.
+
+### 6.4 · Accept when
+
+- Choosing a locale sets the document `lang` to that locale's code. Choosing another changes it without a reload. A reload keeps it.
+- Choosing Arabic sets the document `dir` to `rtl`. Choosing any other locale sets `ltr`.
+- In Arabic, each item in §6.3 reads left to right, and the translated sentence around it reads right to left.
+- Screenshots in Arabic of every distinct screen, signed out and signed in, show no overlapping controls and no clipped controls. A form shared by many connectors is one screen. `/oauth/consent` is one screen. Those screenshots are QA's check.
 
 [core#646]: https://github.com/datanika-io/datanika-core/issues/646
 [core#695]: https://github.com/datanika-io/datanika-core/issues/695
 [core#696]: https://github.com/datanika-io/datanika-core/issues/696
 [core#1090]: https://github.com/datanika-io/datanika-core/issues/1090
+[core#1774]: https://github.com/datanika-io/datanika-core/issues/1774

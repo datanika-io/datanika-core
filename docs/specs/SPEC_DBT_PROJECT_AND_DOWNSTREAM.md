@@ -109,6 +109,8 @@ The run status stays one of `pending`, `running`, `cancelling`, `success`, `fail
 
 Every check of a run that already exists looks at the direct edges and stops at the first line that applies. In progress means `pending`, `running`, or `cancelling`. An edge with no window counts as in progress the same way a windowed edge does. The check repeats every 60 seconds. That cadence is how often the row can move. It is not a count of attempts.
 
+The latest run of an upstream is the one with the greatest `finished_at`. A null `finished_at` is earlier than every timestamp, and the higher run id breaks a tie. Line 2 reads that run only when the upstream is idle. When one upstream has several runs in progress, its `started_at` is the earliest among those runs. A null does not hide an earlier timestamp on another of those runs. If every one of them has a null `started_at`, that upstream sorts after every timestamp.
+
 1. An upstream is in progress. Wait. `waiting_until` is 60 minutes after the check that first saw an upstream in progress. A later upstream that is also in progress does not move that deadline. At the deadline, fail with the section 2 sentence. While this line applies, `/runs` shows that 60-minute deadline.
 2. An unsatisfied windowed edge whose latest run `failed` or was `cancelled`. Fail on this check with the section 3 sentence and link that run. When several edges are in this line, name and link the one whose failing or cancelled run has the earliest `finished_at`. A tie goes to the lower edge id, in creation order. This line applies on the first check, during the five-minute clock, and after a long wait. A failed or cancelled upstream is named ahead of an edge that has simply not run.
 3. An unsatisfied windowed edge with no recent success. The short deadline is five minutes after this run's first unsatisfied check. The clock does not pause while line 1 applies. When line 1 stops before those five minutes are over, `waiting_until` returns to the short deadline. If the five minutes have already passed, fail on this check with the section 4 sentence. If they have not, wait, and `/runs` shows the short deadline. When several edges are in this line, name the lowest edge id. There is no run to link.
@@ -130,9 +132,11 @@ Example. Upload `orders` is `running` from 02:00. Model `daily` is scheduled at 
 
 ### 2. How long at most
 
-60 minutes, as defined above. When the deadline is reached and an upstream is still `pending`, `running`, or `cancelling`, this run becomes `failed`. The reason names one upstream and the deadline. The waiting sentence may list every in-progress name. The failure sentence names one. When several upstreams are still in progress, name the one with the earliest `started_at`. A null `started_at` sorts after every timestamp. A tie, including two nulls, goes to the lower edge id, in creation order. The others stay out of the sentence. The sentence still carries the deadline.
+60 minutes, as defined above. When the deadline is reached and an upstream is still `pending`, `running`, or `cancelling`, this run becomes `failed`. The reason names one upstream and the deadline. The waiting sentence may list every in-progress name. The failure sentence names one. When several upstreams are still in progress, name the one with the earliest `started_at`, using the upstream timestamp defined above. A tie, including two nulls, goes to the lower edge id, in creation order. The others stay out of the sentence. The sentence still carries the deadline.
 
 Example. Same pair. `orders` is still `running` at 03:05. `daily` becomes `failed` at 03:05. The reason names `orders` and 03:05. If `customers` has `started_at` 02:50 and `orders` has `started_at` 02:40, both still in progress at 03:05, the reason names `orders`.
+
+Two runs of one upstream. `orders` is `running` with `started_at` 02:40 and `pending` with no `started_at`. `customers` is `running` with `started_at` 02:50. Both are still in progress at the deadline. The reason names `orders`, because 02:40 is the earliest start `orders` has. The pending run's missing timestamp does not move `orders` behind `customers`.
 
 ### 3. Latest upstream run `failed` or `cancelled`, and none in progress
 
@@ -141,6 +145,8 @@ Line 2. It runs on this check, including the first check and a check during the 
 An older `success` whose `finished_at` is still inside the window satisfies the edge when that upstream has no run in progress. A later failure does not veto it. This is the check the code does today, plus the "nothing in progress" condition from section 1. The fail-at-once rule applies only to an edge that has a window and is not satisfied. An edge with no window is section 8.
 
 Example. The edge window is 30 minutes. `orders` last succeeded at 01:00. It fails at 02:04 as run 88, and nothing is in progress at 02:05. `daily` fails on the check at 02:05. The reason names `orders` and links run 88. The five-minute clock does not keep it waiting until 02:10.
+
+Finish time, not creation order. `orders` run 10 finishes at 02:10 with `success`, and run 11 finishes at 02:00 with `failed`. At 02:20 the window is five minutes, so the success is outside it and the edge is unsatisfied. The latest run is run 10, because 02:10 is later than 02:00. Line 2 does not apply. Line 3 does, and the reason does not link run 11.
 
 A failure is named ahead of an edge that has not run. `orders` fails at 02:02 as run 70. `customers` has no run in its window. Nothing is in progress at 02:03. Line 2 applies to `orders` before line 3 applies to `customers`. The reason names `orders` and links run 70.
 

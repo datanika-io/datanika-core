@@ -62,7 +62,7 @@ DOCKERFILE = REPO_ROOT / "Dockerfile"
 # Workflows that build an image. A new one must be added here deliberately -- the same
 # reasoning as install-server-scripts.sh's explicit list: building an image is a deliberate
 # act, and a glob would make coverage a side effect of adding a file.
-BUILDING_WORKFLOWS = ("ci.yml", "build-push-image.yml")
+BUILDING_WORKFLOWS = ("ci.yml", "build-push-image.yml", "build-push-core-image.yml")
 
 LEVER = "APT_REFRESHED_ON"
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

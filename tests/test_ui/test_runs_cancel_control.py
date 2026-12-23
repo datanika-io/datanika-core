@@ -30,6 +30,7 @@ import pytest
 
 import datanika.ui.state.auth_state as auth_state_module
 import datanika.ui.state.run_state as run_state_module
+from datanika.i18n import get_translations
 from datanika.models.dependency import NodeType
 from datanika.models.run import (
     NON_TERMINAL_RUN_STATUSES,
@@ -98,7 +99,10 @@ def _auth_stand_in(role: str, org_id: int, user_id: int):
     st.current_org = OrgInfo(id=org_id, name="Org", slug="org")
     st.current_role = role
     st.action_error = ""
-    st.translations = {"errors.role_required_editor": REFUSAL}
+    st.translations = {
+        "errors.role_required_editor": REFUSAL,
+        "runs.waiting_for": get_translations("en")["runs.waiting_for"],
+    }
     st._revalidate_session = lambda: auth_state_module.AuthState._revalidate_session(st)
     st._clear_session = lambda: auth_state_module.AuthState._clear_session(st)
     st._get_user_service = lambda: auth_state_module.AuthState._get_user_service(st)

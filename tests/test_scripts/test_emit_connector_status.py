@@ -81,6 +81,12 @@ def _junit(cases: list[tuple[str, str, str | None]]) -> str:
             parts.append(f'<failure message="{body}">{body}</failure>')
         elif outcome == "xfail":
             parts.append('<skipped type="pytest.xfail" message="awaiting provisioning"/>')
+        elif outcome == "xpass":
+            # pytest records a strict XPASS as a junit failure, not as a pass.
+            parts.append(
+                '<failure message="[XPASS(strict)] awaiting provisioning">'
+                "[XPASS(strict)] awaiting provisioning</failure>"
+            )
         elif outcome == "skipped":
             parts.append('<skipped type="pytest.skip" message="gate off"/>')
         parts.append("</testcase>")
@@ -213,6 +219,54 @@ def test_hubspot_is_not_an_awaiting_provisioning_pin(emitter):
     pins = emitter.load_awaiting_provisioning()
     hubspot_pins = [name for name in pins if "hubspot" in name]
     assert hubspot_pins == [], "HubSpot must not be pinned, skipped, or narrowed"
+
+
+def test_the_emitter_loads_pins_without_importing_pytest(emitter, monkeypatch):
+    """The publish job is a bare interpreter. Loading the smoke conftest
+    imports pytest, which that job never installs."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _guarded(name, *args, **kwargs):
+        if name == "pytest" or name.startswith("pytest."):
+            raise ImportError("pytest is not installed in the publish job")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, "pytest", raising=False)
+    monkeypatch.setattr(builtins, "__import__", _guarded)
+    pins = emitter.load_awaiting_provisioning()
+    assert "test_pipedrive_auth_and_current_user" in pins
+    assert "test_freshdesk_auth_and_current_agent" in pins
+    assert "test_kafka_auth_and_list_topics" in pins
+    assert pins["test_pipedrive_auth_and_current_user"].tracking == "cloud#160"
+
+
+def test_a_recovered_pinned_probe_is_passed_not_failed(emitter, tmp_path):
+    """A pinned probe that starts passing is a strict XPASS. That is a
+    recovered account, not a connector failure."""
+    smoke = tmp_path / "smoke.xml"
+    oracle = tmp_path / "oracle.xml"
+    smoke.write_text(
+        _junit(
+            [
+                ("test_pipedrive_auth_and_current_user", "xpass", None),
+                ("test_pipedrive_extract_load_assert", "xpass", None),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    oracle.write_text(_junit([]), encoding="utf-8")
+    row = emitter.build_status(
+        smoke_junit=smoke,
+        oracle_junit=oracle,
+        head_sha="abc123",
+        run_date="2026-12-23",
+    )["connectors"]["pipedrive"]
+    assert row["status"] == "passed"
+    assert row["probes_failed"] == 0
+    assert row["probes_passed"] == 2
+    assert row["probes_total"] == 2
 
 
 def test_pinned_connectors_are_unmeasured_with_tracking(emitter, tmp_path):

@@ -13,7 +13,7 @@ in ``AWAITING_PROVISIONING``.
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import ast
 import json
 import re
 import sys
@@ -95,20 +95,87 @@ _SECRET_MARKERS = (
 )
 
 
+class _Pin:
+    """The only field the public document needs from a smoke pin."""
+
+    __slots__ = ("tracking",)
+
+    def __init__(self, tracking: str) -> None:
+        self.tracking = tracking
+
+
+def _assigned_name(node: ast.stmt) -> tuple[str, ast.expr] | None:
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+        return node.target.id, node.value
+    if (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+    ):
+        return node.targets[0].id, node.value
+    return None
+
+
+def _const_str(node: ast.expr | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _constant_strings(node: ast.expr) -> dict[str, str]:
+    if not isinstance(node, ast.Dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, value in zip(node.keys, node.values, strict=True):
+        name = _const_str(key)
+        text = _const_str(value)
+        if name is not None and text is not None:
+            out[name] = text
+    return out
+
+
+def _tracking_from_call(call: ast.Call, tables: dict[str, dict[str, str]]) -> str:
+    tracking: str | None = None
+    for keyword in call.keywords:
+        if keyword.arg is None and isinstance(keyword.value, ast.Name):
+            table = tables.get(keyword.value.id) or {}
+            tracking = table.get("tracking", tracking)
+        elif keyword.arg == "tracking":
+            tracking = _const_str(keyword.value)
+    if not tracking:
+        raise RuntimeError("AWAITING_PROVISIONING entry has no tracking")
+    return tracking
+
+
 def load_awaiting_provisioning() -> dict[str, object]:
-    """Load the live pin dict from the smoke conftest, by file path."""
-    name = "datanika_smoke_conftest_for_status"
-    spec = importlib.util.spec_from_file_location(name, SMOKE_CONFTEST)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {SMOKE_CONFTEST}")
-    module = importlib.util.module_from_spec(spec)
-    # Register before exec: @dataclass looks the module up in sys.modules.
-    sys.modules[name] = module
-    try:
-        spec.loader.exec_module(module)
-        return dict(module.AWAITING_PROVISIONING)
-    finally:
-        sys.modules.pop(name, None)
+    """Read the live pin dict from the smoke conftest without importing it.
+
+    The publish job is a bare interpreter. The conftest imports pytest, so
+    executing it would fail that job before the branch update.
+    """
+    tree = ast.parse(SMOKE_CONFTEST.read_text(encoding="utf-8"), filename=str(SMOKE_CONFTEST))
+    tables: dict[str, dict[str, str]] = {}
+    pins_node: ast.Dict | None = None
+    for node in tree.body:
+        assigned = _assigned_name(node)
+        if assigned is None:
+            continue
+        name, value = assigned
+        if name == "AWAITING_PROVISIONING" and isinstance(value, ast.Dict):
+            pins_node = value
+        elif isinstance(value, ast.Dict):
+            tables[name] = _constant_strings(value)
+    if pins_node is None:
+        raise RuntimeError(f"AWAITING_PROVISIONING missing from {SMOKE_CONFTEST}")
+    pins: dict[str, object] = {}
+    for key, value in zip(pins_node.keys, pins_node.values, strict=True):
+        probe = _const_str(key)
+        if probe is None or not isinstance(value, ast.Call):
+            raise RuntimeError(
+                "AWAITING_PROVISIONING must map probe names to AwaitingProvisioning(...)"
+            )
+        pins[probe] = _Pin(_tracking_from_call(value, tables))
+    return pins
 
 
 def slug_for_test(name: str) -> str | None:
@@ -129,6 +196,10 @@ _NAME_ATTR = re.compile(r'\bname="([^"]*)"')
 
 
 def _outcome(body: str) -> str:
+    # A strict pin that starts passing is recorded as a junit failure whose
+    # message begins ``[XPASS(strict)]``. The probe itself succeeded.
+    if "[XPASS(strict)]" in body:
+        return "passed"
     if "<failure" in body or "<error" in body:
         return "failed"
     if "<skipped" in body:
@@ -182,10 +253,10 @@ def _classify(
         pinned_for_slug = [name for name in pins if slug_for_test(name) == slug]
         if pinned_for_slug:
             tracking = getattr(pins[pinned_for_slug[0]], "tracking", "cloud#160")
-            row = _empty_row()
-            row["status"] = "unmeasured"
-            row["tracking"] = tracking
-            return row
+            pinned_row = _empty_row()
+            pinned_row["status"] = "unmeasured"
+            pinned_row["tracking"] = tracking
+            return pinned_row
         return _empty_row()
 
     passed = sum(1 for _, outcome in probes if outcome == "passed")

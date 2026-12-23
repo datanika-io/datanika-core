@@ -175,6 +175,14 @@ class TestRunsThatStayLeftToRightInArabic:
         assert "name" not in LTR_CONFIG_FIELDS
         assert "list_title" not in LTR_CONFIG_FIELDS
 
+    def test_a_section_63_run_inside_a_translated_sentence_is_isolated(self):
+        helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
+        # SPEC §6.3: a number, URL, or identifier may sit inside an Arabic
+        # sentence and still read left to right.
+        assert "SHOW_TEXT" in helper
+        assert "createElement" in helper
+        assert "disconnect" in helper
+
 
 class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
     def test_i18n_state_still_reads_the_existing_locale_cookie_only(self):

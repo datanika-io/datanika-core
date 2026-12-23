@@ -201,14 +201,8 @@ _CONNECTION_STATE = (
 #: 10 -> 5 on 2026-11-17 (core#1603): ``bucket_url``, ``uploaded_file_id``, ``instance_url``,
 #: ``spreadsheet_url`` and ``store`` are properties of the schemas the form already writes.
 #: 5 -> 4 on core#662: ``table_engine_type`` is the ClickHouse property the destination reads.
-_UNDECLARED_FORM_KEYS = frozenset(
-    {
-        "aws_access_key_id",
-        "aws_secret_access_key",
-        "endpoint_url",
-        "region_name",
-    }
-)
+#: 4 -> 0 on core#863 step 3: the S3 schema declares the four keys the form already wrote.
+_UNDECLARED_FORM_KEYS = frozenset()
 
 
 def _form_written_config_keys() -> set[str]:

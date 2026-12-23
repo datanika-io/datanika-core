@@ -37,6 +37,7 @@ def test_the_s3_schema_matches_the_form_and_marks_the_secret():
     schema = CONFIG_SCHEMAS["s3"]
     assert set(schema["properties"]) == S3_FIELDS
     assert schema["required"] == ["bucket_url"]
+    assert schema["properties"]["aws_access_key_id"].get("format") == "password"
     assert schema["properties"]["aws_secret_access_key"].get("format") == "password"
     assert schema["properties"]["bucket_url"]["type"] == "string"
 

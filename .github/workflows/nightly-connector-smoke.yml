@@ -450,7 +450,9 @@ jobs:
   # The job token can write contents here and nowhere else in this workflow.
   publish-connector-status:
     needs: [smoke, oracle-smoke]
-    if: always()
+    # A failed probe still publishes. A dispatch from any other branch does not:
+    # that run would otherwise force-push its own SHA over the public file.
+    if: always() && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: write

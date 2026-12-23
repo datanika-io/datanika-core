@@ -64,6 +64,23 @@ def test_publish_job_runs_after_both_probe_jobs_even_on_failure():
     assert "always()" in str(job.get("if", ""))
 
 
+def test_publish_runs_only_from_the_default_branch():
+    """workflow_dispatch can select any branch. A run outside the default
+    branch must not force-push the public connector-status file."""
+    cond = str(_job("publish-connector-status").get("if", ""))
+    assert "always()" in cond
+    assert "default_branch" in cond
+    assert "github.ref_name" in cond or "github.ref" in cond
+
+
+def test_the_emitter_does_not_import_the_smoke_conftest():
+    """The publish job never installs pytest. Executing the smoke conftest
+    would import pytest and the emit step would fail before the branch update."""
+    src = (REPO_ROOT / "scripts" / "emit_connector_status.py").read_text(encoding="utf-8")
+    assert "exec_module" not in src
+    assert "importlib" not in src
+
+
 def test_publish_job_writes_connector_status_json_with_the_emitter():
     text = _run_text(_job("publish-connector-status"))
     assert "emit_connector_status.py" in text

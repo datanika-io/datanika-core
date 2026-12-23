@@ -309,15 +309,15 @@ def test_worked_pin_is_an_app_tag_not_the_first_release(readme: str) -> None:
 
 
 def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> None:
-    """The image stays private. A public GHCR package is not open work.
+    """The cloud package stays private. The core-only package is the pull path.
 
-    The warning that ``docker pull`` is denied has to stay. The sentence that
-    pointed at issue 1014 as if publication were still in progress does not:
-    that issue closed because publishing the package is the wrong fix.
+    ``ghcr.io/datanika-io/datanika-core`` still answers denied. The public
+    package is a different name. Clone-and-build stays supported.
     """
-    assert "There is no publicly pullable image yet" in readme
+    assert "ghcr.io/datanika-io/datanika-core" in readme
     assert "**private**" in readme
-    assert "Pin the source tag and build" in readme
+    assert "ghcr.io/datanika-io/datanika:dev-21b827c" in readme
+    assert "docker compose up -d --build" in readme
     assert "Publishing this under a public GHCR package is tracked" not in readme
 
 
@@ -455,19 +455,18 @@ def test_roadmap_lists_open_work_tied_to_issues(readme: str) -> None:
 def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     readme: str,
 ) -> None:
-    """Until a second package is anonymously pullable, do not say docker pull.
+    """The public package may be pulled. The private package may not.
 
-    The private-image warning already names the existing package. An
-    instruction to pull it would send a new reader at a denied registry.
+    An instruction to pull `datanika-core` would send a reader at a denied
+    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-21b827c`.
     """
-    assert "There is no publicly pullable image yet" in readme
     pull_lines = [
         line
         for line in readme.splitlines()
-        if "docker pull" in line.lower()
-        and "denied" not in line.lower()
-        and "no publicly pullable" not in line.lower()
+        if "docker pull" in line.lower() and "denied" not in line.lower()
     ]
-    assert not pull_lines, (
-        f"README tells the reader to docker pull while the image is private: {pull_lines}"
-    )
+    assert pull_lines, "README lost the public docker pull command"
+    for line in pull_lines:
+        assert "ghcr.io/datanika-io/datanika-core" not in line
+        if "ghcr.io/datanika-io/datanika" in line:
+            assert "ghcr.io/datanika-io/datanika:dev-21b827c" in line

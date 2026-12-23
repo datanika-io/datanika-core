@@ -6,8 +6,7 @@ artifact is a different package, `ghcr.io/datanika-io/datanika`.
 
 The PR job `core-only-image` still builds and probes without pushing. This
 module guards the publishing workflow, the private package, the Dockerfile
-default, and the README rule that a reader is not told to `docker pull` until
-the new package is anonymously pullable.
+default, the pinned Compose install, and the README pull paragraph.
 """
 
 from __future__ import annotations
@@ -24,9 +23,17 @@ CLOUD_PUSH = WORKFLOWS / "build-push-image.yml"
 DOCKERFILE = ROOT / "Dockerfile"
 README = ROOT / "README.md"
 COMPOSE_PROD = ROOT / "docker-compose.yml"
+COMPOSE_CORE = ROOT / "docker-compose.core.yml"
+ANON_PULL = WORKFLOWS / "anon-pull-core-image.yml"
+SPEC = ROOT / "docs" / "specs" / "SPEC_RELEASE_VERSIONING.md"
 
 PUBLIC_PACKAGE = "ghcr.io/datanika-io/datanika"
 PRIVATE_PACKAGE = "ghcr.io/datanika-io/datanika-core"
+# Immutable tag of the current core `dev` image. Not `dev`, not `latest`,
+# and not `bcf5751` (an April 2026 commit that shares a digest with `latest`).
+PINNED_TAG = "dev-21b827c"
+PINNED_IMAGE = f"{PUBLIC_PACKAGE}:{PINNED_TAG}"
+_FLOATING_TAGS = frozenset({"dev", "latest"})
 # `datanika` is a prefix of `datanika-core`, so a bare substring check cannot
 # tell the two packages apart. Match the public name only when it is not
 # continued by `-core`.
@@ -192,19 +199,85 @@ def test_production_compose_still_names_the_private_package():
 
 
 # ---------------------------------------------------------------------------------
-# README: no docker pull until the package is anonymously pullable
+# Pinned Compose install and README pull paragraph
 # ---------------------------------------------------------------------------------
 
 
-def test_the_readme_does_not_tell_a_reader_to_docker_pull_yet():
-    """Until an anonymous pull of the new package has been shown, the README
-    must keep the clone-and-build path and must not print a pull command."""
-    readme = README.read_text(encoding="utf-8")
-    assert "There is no publicly pullable image yet" in readme
-    fenced = re.findall(r"```(?:bash|sh)?\n(.*?)```", readme, re.S)
-    pull_commands = [block for block in fenced if re.search(r"^\s*docker pull\b", block, re.M)]
-    assert pull_commands == [], (
-        "the README must not give a docker pull command until the new package "
-        "is anonymously pullable"
+def _compose_core() -> dict:
+    assert COMPOSE_CORE.is_file(), "docker-compose.core.yml is missing"
+    return yaml.safe_load(COMPOSE_CORE.read_text(encoding="utf-8"))
+
+
+def _pinned_images(compose: dict) -> set[str]:
+    images = set()
+    for svc in (compose.get("services") or {}).values():
+        image = svc.get("image")
+        if image and _PUBLIC_PACKAGE_RE.search(str(image)):
+            images.add(str(image))
+    return images
+
+
+def test_the_core_compose_file_pins_an_immutable_public_tag():
+    compose = _compose_core()
+    images = _pinned_images(compose)
+    assert images == {PINNED_IMAGE}, (
+        f"every core service must pin {PINNED_IMAGE}, found {sorted(images)}"
     )
-    assert not _PUBLIC_PACKAGE_RE.search(readme)
+    tag = PINNED_IMAGE.rsplit(":", 1)[1]
+    assert tag not in _FLOATING_TAGS
+    assert tag != "bcf5751"
+    for name, svc in compose["services"].items():
+        if _PUBLIC_PACKAGE_RE.search(str(svc.get("image") or "")):
+            assert "build" not in svc, f"{name} still builds instead of pulling the pinned image"
+
+
+def test_the_core_compose_file_does_not_name_the_private_package():
+    text = COMPOSE_CORE.read_text(encoding="utf-8")
+    assert PRIVATE_PACKAGE not in text
+
+
+def test_the_anon_pull_workflow_pulls_without_logging_in():
+    assert ANON_PULL.is_file(), "anon-pull-core-image.yml is missing"
+    text = ANON_PULL.read_text(encoding="utf-8")
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert "docker/login-action" not in body
+    assert "docker login" not in body
+    assert "docker pull" in body
+    assert "probe_built_image.py" in body
+    assert "--edition core" in body
+    assert "docker-compose.core.yml" in body
+    assert PINNED_IMAGE in COMPOSE_CORE.read_text(encoding="utf-8")
+    assert PRIVATE_PACKAGE in body
+    workflow = _load(ANON_PULL)
+    on = workflow.get("on") or workflow.get(True)
+    assert "pull_request" in on
+    assert "workflow_dispatch" in on
+
+
+def test_the_readme_names_the_pinned_public_pull_and_keeps_clone_and_build():
+    readme = README.read_text(encoding="utf-8")
+    assert f"docker pull {PINNED_IMAGE}" in readme
+    assert "docker-compose.core.yml" in readme
+    assert "git clone https://github.com/datanika-io/datanika-core.git datanika" in readme
+    assert "docker compose up -d --build" in readme
+    assert PRIVATE_PACKAGE in readme
+    assert "**private**" in readme
+    fenced = re.findall(r"```(?:bash|sh)?\n(.*?)```", readme, re.S)
+    pull_blocks = [block for block in fenced if re.search(r"^\s*docker pull\b", block, re.M)]
+    assert pull_blocks, "the README must give a docker pull command for the public package"
+    for block in pull_blocks:
+        assert PINNED_IMAGE in block
+        assert f"{PUBLIC_PACKAGE}:dev" not in block.replace(PINNED_IMAGE, "")
+        assert f"{PUBLIC_PACKAGE}:latest" not in block
+        assert PRIVATE_PACKAGE not in block
+
+
+def test_the_release_spec_names_the_public_package_and_keeps_clone_and_build():
+    spec = SPEC.read_text(encoding="utf-8")
+    assert PUBLIC_PACKAGE in spec
+    assert PINNED_IMAGE in spec
+    assert "clone-and-build" in spec or "clone and build" in spec
+    assert PRIVATE_PACKAGE in spec
+    assert "docker pull ghcr.io/datanika-io/datanika-core" not in spec or (
+        "private" in spec.lower()
+    )

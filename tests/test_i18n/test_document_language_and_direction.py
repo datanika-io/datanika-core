@@ -178,10 +178,22 @@ class TestRunsThatStayLeftToRightInArabic:
     def test_a_section_63_run_inside_a_translated_sentence_is_isolated(self):
         helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
         # SPEC §6.3: a number, URL, or identifier may sit inside an Arabic
-        # sentence and still read left to right.
-        assert "SHOW_TEXT" in helper
-        assert "createElement" in helper
-        assert "disconnect" in helper
+        # sentence and still read left to right. Do not rewrite React text
+        # nodes to get that: wrapping them leaves the next state update stale.
+        assert "wrapTextNode" not in helper
+        assert "SHOW_TEXT" not in helper
+        assert "unicode-bidi" in helper
+        assert "isolate" in helper
+
+    def test_a_dom_change_does_not_reread_the_locale_cookie(self):
+        helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
+        assert "appliedLocale" in helper
+        # The observer re-isolates runs. It does not restore lang/dir from
+        # the cookie after set_locale has already applied a newer code.
+        observer_at = helper.find("MutationObserver")
+        assert observer_at != -1
+        observer_body = helper[observer_at:]
+        assert "readStoredLocale" not in observer_body
 
 
 class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:

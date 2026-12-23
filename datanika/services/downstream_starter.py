@@ -118,6 +118,11 @@ def _start_one(
     _lock_target(session, org_id, target_type, target_id)
     if _non_terminal_run_id(session, org_id, target_type, target_id) is not None:
         return
+    # A pending cancel and the worker that later confirms it both notify.
+    # The first notice may already have started this node and that run may
+    # already have finished, so a non-terminal check alone is not enough.
+    if _run_caused_by(session, org_id, target_type, target_id, caused_by_run_id) is not None:
+        return
     from datanika.services.execution_service import ExecutionService
 
     created = ExecutionService().create_run(
@@ -155,6 +160,26 @@ def _lock_target(session: Session, org_id: int, target_type, target_id: int) -> 
     session.execute(
         select(model.id).where(model.id == target_id, model.org_id == org_id).with_for_update()
     )
+
+
+def _run_caused_by(
+    session: Session,
+    org_id: int,
+    target_type,
+    target_id: int,
+    caused_by_run_id: int,
+) -> int | None:
+    return session.execute(
+        select(Run.id)
+        .where(
+            Run.org_id == org_id,
+            Run.target_type == target_type,
+            Run.target_id == target_id,
+            Run.caused_by_run_id == caused_by_run_id,
+            Run.deleted_at.is_(None),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
 
 
 def _non_terminal_run_id(session: Session, org_id: int, target_type, target_id: int) -> int | None:

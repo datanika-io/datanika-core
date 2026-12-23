@@ -123,6 +123,49 @@ def check_deps_or_retry(
             return
 
         if result.decision == "fail":
+            # A wake can land the upstream success after this check decided
+            # fail. Re-read before writing the failure.
+            session.refresh(run)
+            if run.status != RunStatus.PENDING:
+                return
+            result = check_upstream_dependencies(
+                session,
+                org_id,
+                node_type,
+                run.target_id,
+                now=now,
+                first_unsatisfied_at=unsatisfied_at,
+                first_in_progress_at=in_progress_at,
+            )
+            if result.decision == "proceed":
+                run.dep_unsatisfied_at = None
+                run.dep_in_progress_at = None
+                run.dep_waiting_for = None
+                run.dep_waiting_until = None
+                if own_session:
+                    session.commit()
+                else:
+                    session.flush()
+                return
+            if result.decision != "fail":
+                run.dep_waiting_for = json.dumps(result.waiting_names)
+                run.dep_waiting_until = result.waiting_until
+                session.flush()
+                if own_session:
+                    session.commit()
+                kwargs = dict(retry_kwargs or {})
+                kwargs["dep_unsatisfied_at"] = _dump_clock(result.first_unsatisfied_at)
+                kwargs["dep_in_progress_at"] = _dump_clock(result.first_in_progress_at)
+                try:
+                    raise task.retry(
+                        args=(),
+                        countdown=DEPENDENCY_RETRY_COUNTDOWN,
+                        max_retries=_retries_so_far(task) + 1,
+                        kwargs=kwargs,
+                    )
+                except MaxRetriesExceededError:
+                    task.apply_async(kwargs=kwargs, countdown=DEPENDENCY_RETRY_COUNTDOWN)
+                    raise Ignore() from None
             run.dep_waiting_for = None
             run.dep_waiting_until = None
             deadline = "" if result.deadline is None else str(result.deadline)
@@ -132,13 +175,20 @@ def check_deps_or_retry(
                 deadline=deadline,
                 run_id="" if result.fail_run_id is None else str(result.fail_run_id),
             )
-            ExecutionService().fail_run(
-                session, org_id, run_id, error_message=sentence, logs=sentence
+            failed = ExecutionService().fail_run(
+                session,
+                org_id,
+                run_id,
+                error_message=sentence,
+                logs=sentence,
+                require_pending=True,
             )
             if own_session:
                 session.commit()
             else:
                 session.flush()
+            if failed is None or failed.status != RunStatus.FAILED:
+                return
             raise MaxRetriesExceededError()
 
         run.dep_waiting_for = json.dumps(result.waiting_names)

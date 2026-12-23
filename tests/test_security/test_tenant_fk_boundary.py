@@ -867,6 +867,12 @@ class TestEveryTenantModelQueryIsOrgScoped:
             # full timeout. The org boundary is not weakened — the sweep writes only the
             # run's own status, finished_at and logs, and touches no cross-tenant field.
             "maintenance_service.py::reap_stuck_cancelling_runs::Run",
+            # core#1765 Part C — the beat sweep re-dispatches every live pending
+            # run that is still marked waiting. A worker restart can strand a
+            # wait in any tenant, and an org-scoped read would leave every other
+            # tenant waiting until its deadline. The sweep writes nothing itself:
+            # it queues a dispatch with the org_id carried on the row it found.
+            "dependency_wake.py::sweep_dependency_waits::Run",
             "scheduler_integration.py::sync_all::Schedule",
             # core#648 — the dedicated scheduler process reconciles the APScheduler
             # job set from `schedules` across every tenant; an org-scoped read here

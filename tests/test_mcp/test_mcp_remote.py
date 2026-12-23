@@ -142,7 +142,7 @@ class TestTransport:
             listed = await c.post("/mcp", json=_rpc("tools/list", 2), headers=_HEADERS)
             assert listed.status_code == 200
             tools = listed.json()["result"]["tools"]
-            assert len(tools) == 25  # 17 read + 8 write, shared with stdio
+            assert len(tools) == 26  # 17 read + 9 write, shared with stdio
 
 
 # ---------------------------------------------------------------------------

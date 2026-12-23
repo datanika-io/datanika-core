@@ -24,7 +24,7 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 🔐 **Enterprise Security** — RBAC, SSO (SAML/OIDC), audit logging, encrypted credentials
 🌍 **9 Languages** — English, German, French, Spanish, Russian, Greek, Chinese, Arabic, Serbian
 🔌 **REST API** — Full CRUD with OpenAPI/Swagger docs, rate limiting, and scoped API keys
-🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (25 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
+🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (26 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
 🚀 **Pipeline Templates** — One-click starter templates (Stripe→Postgres, Postgres→BigQuery, CSV→DuckDB) with prefilled connection configs
 🔔 **Notifications** — Slack, Telegram, email, and webhook alerts on run completion, plus an in-app notification center
 📦 **Self-Hostable** — Single `docker compose up` — no Kubernetes required
@@ -164,7 +164,7 @@ Shipped work is listed under Features. The suite currently has at least 7,000 `d
 
 ## AI Agent Integration
 
-Datanika speaks [MCP](https://modelcontextprotocol.io/), so AI agents (Claude Desktop, Claude Code, Cursor, …) can browse connections, preview data, compile transformations, and monitor runs natively. **25 tools — 17 read-only, 8 write.** There are two ways in.
+Datanika speaks [MCP](https://modelcontextprotocol.io/), so AI agents (Claude Desktop, Claude Code, Cursor, …) can browse connections, preview data, compile transformations, and monitor runs natively. **26 tools — 17 read-only, 9 write.** There are two ways in.
 
 **Hosted — nothing to install.** Paste this wherever your client accepts a remote MCP server and authorize in the browser:
 
@@ -177,7 +177,7 @@ OAuth 2.1, no API key to handle. **Read-only unless you grant write at consent**
 **Local — stdio.** Published on PyPI as [`datanika-mcp`](https://pypi.org/project/datanika-mcp/) and listed on the [official MCP registry](https://registry.modelcontextprotocol.io) as `io.datanika/datanika-mcp`:
 
 ```bash
-# read-only by default; add --allow-write to enable the 8 write tools
+# read-only by default; add --allow-write to enable the 9 write tools
 uvx datanika-mcp --url https://app.datanika.io --api-key YOUR_KEY
 ```
 

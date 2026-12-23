@@ -82,30 +82,16 @@ class ConnectionVerdict(NamedTuple):
 # a string the user pastes, exactly like a service account JSON, so the gap was a
 # missing form field rather than an external gate.
 #
-# `s3` is withdrawn as of core#863, and it is a DIFFERENT kind of gap — not a
-# missing form field and not a credential gate. The transport is simply absent:
-# s3fs left `uv.lock` when the dbt upgrade dropped dlt's `clickhouse` extra, so
-# `fsspec.get_filesystem_class("s3")` raises `ImportError: Install s3fs to access
-# S3`. Measured, not inferred.
+# `s3` was withdrawn in core#863 while fsspec could not resolve the `s3`
+# protocol without `s3fs`. The loader now lists through
+# `datanika.services.s3_arrow`, so `s3` is offered again. `s3fs` stays
+# undeclared. The four MinIO tests still carry the `requires_s3fs` marker;
+# that marker yields when pyarrow's S3 filesystem imports.
 #
 # ⚠️ `gs://` and `az://` still resolve in fsspec, but do NOT turn that into
 # user-facing copy suggesting an alternative: there is no `gcs` or `azure`
-# ConnectionType — checked, 38 members, none of them an object store other than
-# this one. "Use GCS instead" would name a connector that does not exist, which
-# is a worse falsehood than the one being fixed here.
-#
-# The old re-check was `google-cloud-storage < 3.7`, the consequence of
-# dbt-bigquery 1.12.0 through 1.12.2 declaring `google-cloud-storage>=2.4,<3.2`.
-# Published 1.12.3 allows `<4.0`, and this lock is past 3.7. s3 stays withdrawn
-# because s3fs is still not declared. Restoring s3:// is a separate change from
-# the fsspec floor.
-#
-# ⚠️ To restore: put `s3` back into SOURCE_TYPES, CONFIG_SCHEMAS and PICKER_TYPES
-# and re-enable the four `requires_s3fs` tests. Those must pass **unmodified**
-# against MinIO — they are the only executable evidence the transport ever
-# worked, they cost four months to obtain, and hiding the picker entry is not a
-# reason to drop them.
-WITHDRAWN_SOURCE_TYPES: set[str] = {"s3"}
+# ConnectionType. "Use GCS instead" would name a connector that does not exist.
+WITHDRAWN_SOURCE_TYPES: set[str] = set()
 
 # Types that can serve as sources (databases + files + rest_api + sheets)
 SOURCE_TYPES = {
@@ -115,7 +101,7 @@ SOURCE_TYPES = {
     "oracle",
     "sqlite",
     "rest_api",
-    # `s3` withdrawn — core#863; see WITHDRAWN_SOURCE_TYPES above.
+    "s3",
     "csv",
     "json",
     "parquet",
@@ -342,7 +328,7 @@ def assert_local_paths_allowed(config: dict, connection_type: ConnectionType) ->
         if isinstance(value, str) and is_local_filesystem_location(value):
             raise LocalPathNotAllowedError(
                 "Local file paths aren't available on this deployment. Upload the file "
-                "instead, or point this connection at a database."
+                "instead, or point this connection at S3 or a database."
             )
 
 
@@ -794,21 +780,6 @@ SECRET_CONFIG_KEYS = frozenset(
         "refresh_token",
         "client_secret",
         "developer_token",
-        # ⚠️ Keep, even though `s3` left CONFIG_SCHEMAS in core#863. This set is
-        # documented as a *superset* of schema password fields, so an entry with
-        # no schema behind it now reads like tidyable dead weight. It is not:
-        # connections already stored still hold one, and `BackupService.export_backup`
-        # would write a live AWS secret into a backup in clear text without it.
-        #
-        # 🆕 core#1603 AC3: removing it now DOES break CI, and that is new. The claim
-        # here used to be "only ONE direction is asserted (schema field -> this set),
-        # so removing it breaks nothing in CI" — true when written, and it named the
-        # gap rather than closing it. The second direction exists now: the connection
-        # form marks this field `secret=True`, and
-        # tests/test_services/test_secret_key_coverage.py plants a sentinel where
-        # `_build_config` writes it and requires the real redactors to remove it. So a
-        # schema-less credential key is covered by the FORM's declaration instead.
-        # Measured by deleting this entry and watching that suite go red.
         "aws_secret_access_key",
         "keyfile_json",
         "service_account_json",

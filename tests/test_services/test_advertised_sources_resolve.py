@@ -28,7 +28,8 @@ can't?"* Those two questions fail at opposite moments.
 And the four `TestS3FileSourceMovesRows` tests that would have caught it at
 runtime were `skipif`-ed on `_s3fs_available()` — disabled by the same condition
 that broke the capability. That skip now yields when pyarrow's S3 filesystem
-imports, so CI runs those four methods unmodified. The picker stays withdrawn.
+imports, so CI runs those four methods unmodified. The picker offers `s3` again
+because the loader lists through that Arrow adapter.
 
 ## What this file asserts
 
@@ -89,8 +90,9 @@ from datanika.services.dlt_runner import (
 #:
 #: This is the table whose absence is core#885. ``csv``/``json``/``parquet`` are
 #: *formats* read from a local path, so their protocol is fsspec's built-in
-#: ``file``; ``s3`` is the only scheme-bearing member today and the only one
-#: whose implementation ships as a separate distribution.
+#: ``file``; ``s3`` is the only scheme-bearing member today. The loader does not
+#: ask fsspec for that protocol: it builds ``S3ArrowFS``. This guard asks the
+#: same adapter.
 #:
 #: ⚠️ Keep this keyed by CONNECTOR TYPE, not by protocol. `BLOCKED_BY_S3FS_CONFLICT`
 #: in `tests/test_security/test_dependency_advisories.py` is keyed by *package*
@@ -110,18 +112,41 @@ FILE_SOURCE_PROTOCOLS: dict[str, str] = {
 _UNRESOLVABLE_PROTOCOL = "datanika-no-such-protocol"
 
 
-def unresolvable_protocols(types: set[str], protocols: dict[str, str]) -> dict[str, str]:
-    """Return ``{connector_type: reason}`` for every type fsspec cannot serve.
+def _s3_arrow_failure() -> str | None:
+    """None when the loader's Arrow adapter can be built; otherwise the reason.
 
-    Asks fsspec, not the lockfile. `fsspec.get_filesystem_class` is the call
-    `filesystem()` makes underneath, so a type that fails here fails in the
-    product, for the same reason, with the same message.
+    Asking fsspec for ``s3`` would demand ``s3fs``, which this image does not
+    ship. The product lists through ``build_s3_filesystem``.
+    """
+    try:
+        from datanika.services.s3_arrow import S3ArrowFS, build_s3_filesystem
+    except Exception as exc:
+        return f"s3:// -> {type(exc).__name__}: {exc}"
+    try:
+        filesystem = build_s3_filesystem({})
+    except Exception as exc:
+        return f"s3:// -> {type(exc).__name__}: {exc}"
+    if not isinstance(filesystem, S3ArrowFS):
+        return "s3:// -> build_s3_filesystem did not return S3ArrowFS"
+    return None
+
+
+def unresolvable_protocols(types: set[str], protocols: dict[str, str]) -> dict[str, str]:
+    """Return ``{connector_type: reason}`` for every type the loader cannot serve.
+
+    Local file types ask fsspec, which is the call ``filesystem()`` makes for
+    them. ``s3`` asks the Arrow adapter the loader actually builds.
     """
     failures: dict[str, str] = {}
     for connector_type in sorted(types):
         protocol = protocols.get(connector_type)
         if protocol is None:
             failures[connector_type] = "no protocol declared in FILE_SOURCE_PROTOCOLS"
+            continue
+        if protocol == "s3":
+            reason = _s3_arrow_failure()
+            if reason is not None:
+                failures[connector_type] = reason
             continue
         try:
             fsspec.get_filesystem_class(protocol)
@@ -232,10 +257,8 @@ class TestEveryAdvertisedFileSourceResolves:
     def test_every_advertised_file_source_protocol_resolves(self):
         """The core assertion of core#885.
 
-        `SOURCE_TYPES` already excludes withdrawn types, so `s3` is not asserted
-        while it is withdrawn — the exemption is `WITHDRAWN_SOURCE_TYPES` and it
-        is visible in `connection_service.py` naming core#863. Restore `s3` to
-        `SOURCE_TYPES` without restoring `s3fs` and this goes red.
+        `s3` is advertised again. Its protocol is checked through the Arrow
+        adapter the loader builds, not through fsspec's ``s3fs`` mapping.
         """
         advertised = SUPPORTED_FILE_TYPES & SOURCE_TYPES
         assert advertised, (
@@ -244,15 +267,15 @@ class TestEveryAdvertisedFileSourceResolves:
             "stopped agreeing — and this guard would otherwise pass vacuously, which "
             "is how a guard gets satisfied by the feature being deleted"
         )
+        assert "s3" in advertised, (
+            "s3 is a file source and must be advertised with the other file types; "
+            "dropping it from SOURCE_TYPES would make this walk skip the connector"
+        )
         failures = unresolvable_protocols(advertised, FILE_SOURCE_PROTOCOLS)
         assert not failures, (
-            "advertised file source types whose fsspec protocol does not resolve here: "
+            "advertised file source types whose transport does not resolve here: "
             f"{failures}. We offer these in the picker, render a config form for them "
-            "and document them, and the shipped image cannot run them (core#885).\n"
-            "⚠️ If this is red locally but green in CI, or vice versa: `s3fs` is absent "
-            "from uv.lock but still installed in pre-core#825 worktree venvs, because "
-            "UV_NO_SYNC=1 makes a venv a superset of the lock (WORKFLOW_RULES §13 trap "
-            "18b). CI is the environment that counts."
+            "and document them, and the shipped image cannot run them (core#885)."
         )
 
     def test_a_withdrawn_file_source_is_not_asserted_but_is_still_declared(self):

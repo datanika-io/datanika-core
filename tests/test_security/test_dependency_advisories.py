@@ -296,8 +296,9 @@ BLOCKED_BY_S3FS_CONFLICT: dict[str, tuple[str, str]] = {
         "this lock takes 1.12.3. Calling <3.2 the live blocker describes 1.12.2 and "
         "earlier. Published s3fs 2026.6.0 requires fsspec>=2026.6.0,<2026.6.1, the "
         "fsspec this lock holds, and a scratch resolve of that release was accepted. "
-        "It is not in this change. Restoring s3:// means declaring s3fs, putting s3 "
-        "back into SOURCE_TYPES, and re-enabling the requires_s3fs tests.",
+        "It is not in this change. s3:// is restored through pyarrow's S3 "
+        "filesystem, not by declaring s3fs. This table still records that s3fs "
+        "itself stays undeclared.",
     ),
 }
 

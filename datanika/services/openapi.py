@@ -235,6 +235,19 @@ SCHEMAS = {
             "rows_loaded": {"type": "integer", "nullable": True},
             "error_message": {"type": "string", "nullable": True},
             "created_at": _TS,
+            "waiting_for": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Upstream names this pending run is waiting on. Empty when it is not waiting."
+                ),
+            },
+            "waiting_until": {
+                **_TS,
+                "description": (
+                    "UTC deadline of the wait that applies. Null when waiting_for is empty."
+                ),
+            },
         }
     ),
     "RunLogs": _obj(
@@ -263,6 +276,8 @@ SCHEMAS = {
             "rows_loaded": {"type": "integer", "nullable": True},
             "error_message": {"type": "string", "nullable": True},
             "created_at": _TS,
+            "waiting_for": {"type": "array", "items": {"type": "string"}},
+            "waiting_until": _TS,
             "notice": {
                 "type": "string",
                 "description": "What cancelling did and did not do, in plain language.",

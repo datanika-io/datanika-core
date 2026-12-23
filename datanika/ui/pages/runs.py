@@ -42,15 +42,18 @@ def filters_bar() -> rx.Component:
 
 
 def _status_badge(r) -> rx.Component:
-    """The status, or *Stopping…* while a requested stop is unconfirmed (§5.3).
+    """The status, the wait sentence, or *Stopping…* while a stop is unconfirmed.
 
-    Raw enum values stay untranslated, per the standing i18n rule; *Stopping…* is copy, not an
-    enum value, so it is translated.
+    Raw enum values stay untranslated. The wait sentence and *Stopping…* are copy.
     """
     return rx.cond(
-        r.stopping,
-        rx.badge(_t["runs.stopping"], color_scheme=run_status_color(r.status)),
-        rx.badge(r.status, color_scheme=run_status_color(r.status)),
+        r.waiting_sentence != "",
+        rx.badge(r.waiting_sentence, color_scheme=run_status_color(r.status)),
+        rx.cond(
+            r.stopping,
+            rx.badge(_t["runs.stopping"], color_scheme=run_status_color(r.status)),
+            rx.badge(r.status, color_scheme=run_status_color(r.status)),
+        ),
     )
 
 

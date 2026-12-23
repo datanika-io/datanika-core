@@ -86,6 +86,32 @@ class RunItem(BaseModel):
     #: :func:`is_stopping` — the badge reads *Stopping…* and the control is disabled, not
     #: removed, because a control that vanishes reads as a failed click (§5.3).
     stopping: bool = False
+    #: Localized "Waiting for {name} until {deadline}", or empty when the run is not waiting.
+    waiting_sentence: str = ""
+
+
+# The worker stores the English failure sentence. These four keys stay in the
+# UI so each locale file has a substitution site for the same words.
+_WAIT_FAILURE_KEYS = {
+    "still_running": "runs.wait_upstream_still_running",
+    "failed": "runs.wait_upstream_failed",
+    "cancelled": "runs.wait_upstream_cancelled",
+    "not_in_window": "runs.wait_upstream_not_in_window",
+}
+
+
+def wait_failure_sentence(
+    translations: dict[str, str],
+    kind: str,
+    *,
+    name: str,
+    deadline: str,
+    run_id: str,
+) -> str:
+    template = translations[_WAIT_FAILURE_KEYS[kind]]
+    return (
+        template.replace("{name}", name).replace("{deadline}", deadline).replace("{run_id}", run_id)
+    )
 
 
 class RunState(BaseState):
@@ -104,9 +130,12 @@ class RunState(BaseState):
         return _bills_usage()
 
     async def load_runs(self):
+        from datanika.services.dependency_check import public_waiting
         from datanika.ui.state.auth_state import AuthState
+        from datanika.ui.state.i18n_state import I18nState
 
         auth = await self.get_state(AuthState)
+        i18n = await self.get_state(I18nState)
         org_id = auth.current_org.id or 0
         user_id = auth.current_user.id or 0
         if org_id == 0 or user_id == 0:
@@ -138,32 +167,42 @@ class RunState(BaseState):
                 target_type=target_type_filter,
                 limit=100,
             )
-            self.runs = [
-                RunItem(
-                    id=r.id,
-                    target_type=r.target_type.value,
-                    target_id=r.target_id,
-                    target_name=self._resolve_target_name(
-                        r.target_type.value,
-                        r.target_id,
-                        upload_names,
-                        trans_names,
-                        pipeline_names,
-                    ),
-                    caused_by_run_id=(
-                        str(r.caused_by_run_id) if r.caused_by_run_id is not None else ""
-                    ),
-                    status=r.status.value,
-                    started_at=str(r.started_at) if r.started_at else "",
-                    finished_at=str(r.finished_at) if r.finished_at else "",
-                    rows_loaded=_format_rows(r.rows_loaded),
-                    error_message=r.error_message or "",
-                    logs=r.logs or "",
-                    can_cancel=can_offer_cancel(r.status),
-                    stopping=is_stopping(r.status),
+            waiting_template = i18n.translations["runs.waiting_for"]
+            items: list[RunItem] = []
+            for r in rows:
+                names, until = public_waiting(r)
+                sentence = ""
+                if names and until is not None:
+                    sentence = waiting_template.replace("{name}", ", ".join(names)).replace(
+                        "{deadline}", str(until)
+                    )
+                items.append(
+                    RunItem(
+                        id=r.id,
+                        target_type=r.target_type.value,
+                        target_id=r.target_id,
+                        target_name=self._resolve_target_name(
+                            r.target_type.value,
+                            r.target_id,
+                            upload_names,
+                            trans_names,
+                            pipeline_names,
+                        ),
+                        caused_by_run_id=(
+                            str(r.caused_by_run_id) if r.caused_by_run_id is not None else ""
+                        ),
+                        status=r.status.value,
+                        started_at=str(r.started_at) if r.started_at else "",
+                        finished_at=str(r.finished_at) if r.finished_at else "",
+                        rows_loaded=_format_rows(r.rows_loaded),
+                        error_message=r.error_message or "",
+                        logs=r.logs or "",
+                        can_cancel=can_offer_cancel(r.status),
+                        stopping=is_stopping(r.status),
+                        waiting_sentence=sentence,
+                    )
                 )
-                for r in rows
-            ]
+            self.runs = items
         # core#1398: `/runs?run=<id>` opens that run's log. It is how `/models` links to the run
         # that explains a missing catalog entry. Only a run in this org's loaded list can open.
         requested = str(self.router.page.params.get("run", "") or "")

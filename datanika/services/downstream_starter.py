@@ -1,11 +1,12 @@
 """One starter for a node that has no active schedule.
 
-SPEC_DBT_PROJECT_AND_DOWNSTREAM. A direct upstream SUCCESS starts that node
-once. A self-edge starts nothing. A node with an active schedule stays on
-its cron, including the follow-up. Dispatch runs after commit, with
-``scheduled=True``, so the existing 60-second, five-retry check still gates
-the work. ``caused_by_run_id`` is how the success that started the in-flight
-run is kept out of the follow-up; "after that run started" is
+SPEC_DBT_PROJECT_AND_DOWNSTREAM. A direct upstream that reaches success,
+failed, or cancelled runs the same four-line check. Lines 1 to 3 start
+nothing. Line 4 starts the node once. A self-edge starts nothing. A node
+with an active schedule stays on its cron, including the follow-up. The
+follow-up passes the same check. Dispatch runs after commit, with
+``scheduled=True``. ``caused_by_run_id`` is how the run that started the
+in-flight one is kept out of the follow-up; "after that run started" is
 ``finished_at`` after the run row's ``created_at``.
 """
 
@@ -37,7 +38,7 @@ _TASKS = {
 
 def note_terminal_run(session: Session, run: Run) -> None:
     """Apply the starter to a run that just reached a terminal status."""
-    if run.status == RunStatus.SUCCESS:
+    if run.status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED):
         _start_direct_downstreams(session, run)
     if run.status in TERMINAL_RUN_STATUSES:
         _arm_follow_up(session, run)
@@ -102,6 +103,14 @@ def _start_one(
     caused_by_run_id: int,
 ) -> None:
     if _has_active_schedule(session, org_id, target_type, target_id):
+        return
+    from datanika.services.dependency_check import check_upstream_dependencies
+
+    # Lines 1 to 3 leave the node unstarted. There is no run and no notification.
+    ready = check_upstream_dependencies(
+        session, org_id, target_type, target_id, dep_service=_dependencies()
+    )
+    if not ready.satisfied:
         return
     _lock_target(session, org_id, target_type, target_id)
     if _non_terminal_run_id(session, org_id, target_type, target_id) is not None:

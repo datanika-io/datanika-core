@@ -139,3 +139,17 @@ class Run(Base, TenantMixin, TimestampMixin):
     # and the sweep does not fail those rows. Nullable, no default: a previously
     # deployed worker updates ``runs`` without naming the column.
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # core#1765. The two clocks for an in-run dependency wait, and the last
+    # decision the check stored so /runs can show it between wakes. All
+    # nullable, no default: a worker from before this column updates ``runs``
+    # without naming them. NULL clocks mean this run has not waited yet.
+    dep_unsatisfied_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    dep_in_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    dep_waiting_for: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dep_waiting_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

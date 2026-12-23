@@ -169,7 +169,9 @@ class TestCheckUpstreamDependencies:
             db_session, org.id, NodeType.TRANSFORMATION, transformation.id, dep_service=dep_svc
         )
         assert result.satisfied is False
-        assert f"upload:{upload.id}" in result.unsatisfied_nodes
+        assert result.decision == "wait"
+        assert "checkupload" in result.unsatisfied_nodes
+        assert "upload:" not in " ".join(result.unsatisfied_nodes)
 
     def test_satisfied_with_recent_success_run(
         self, db_session, org, dep_svc, upload, transformation
@@ -352,8 +354,10 @@ class TestCheckUpstreamDependencies:
             now=now,
         )
         assert result.satisfied is False
+        assert result.decision == "wait"
         assert len(result.unsatisfied_nodes) == 1
-        assert f"upload:{upload2.id}" in result.unsatisfied_nodes
+        assert "checkupload2" in result.unsatisfied_nodes
+        assert "upload:" not in " ".join(result.unsatisfied_nodes)
 
     def test_multiple_upstreams_all_satisfied(
         self, db_session, org, dep_svc, upload, upload2, transformation

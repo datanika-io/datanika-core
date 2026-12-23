@@ -211,13 +211,31 @@ def test_a_subfolder_listing_error_fails_the_walk():
         list(fs.walk("bucket"))
 
 
-def test_a_file_not_found_is_not_an_access_error():
-    fs = _Listing(lambda _path: FileNotFoundError("empty prefix marker"))
+def test_a_missing_start_path_is_an_empty_listing():
+    """A folder that is not there is the empty-prefix sentence, not a failed listing.
+
+    MinIO answers ``FileNotFoundError: Path does not exist`` for that prefix.
+    """
+    secret = "wrong-secret-value"
+    fs = _Listing(
+        lambda _path: FileNotFoundError(
+            f"Path does not exist 'probe-bucket/no-such-prefix/' {secret}"
+        )
+    )
+    assert fs.glob("bucket/*.csv", detail=True) == {}
+
+
+def test_a_subfolder_file_not_found_fails_the_walk():
+    def on_ls(path):
+        if path.rstrip("/").endswith("sub"):
+            raise FileNotFoundError("Path does not exist 'bucket/sub/'")
+        base = path.rstrip("/") or "bucket"
+        return [{"name": f"{base}/sub", "type": "directory", "size": 0}]
+
+    fs = _Listing(on_ls)
     with pytest.raises(UserFacingError, match="listing failed") as caught:
-        fs.glob("bucket/*.csv", detail=True)
-    text = str(caught.value).lower()
-    assert "denied" not in text
-    assert "empty prefix marker" not in text
+        list(fs.walk("bucket"))
+    assert "bucket/sub" not in str(caught.value)
 
 
 def test_s3_connection_test_reports_the_listing_refusal():

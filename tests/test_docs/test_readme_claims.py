@@ -387,3 +387,87 @@ def test_a_floor_more_than_a_thousand_behind_fails() -> None:
 def test_one_new_test_does_not_move_the_floor() -> None:
     assert_test_count_floor(7000, 7001)
     assert_test_count_floor(7000, 7000 + _TEST_COUNT_LAG_LIMIT)
+
+
+# ---------------------------------------------------------------------------
+# New-reader README (core#1784): visual, Quick Start, forward roadmap
+# ---------------------------------------------------------------------------
+
+_MD_IMAGE = re.compile(r"!\[([^\]]+)\]\(([^)]+)\)")
+_ISSUE_LINK = re.compile(r"https://github\.com/datanika-io/datanika-core/issues/(\d+)")
+
+
+def _section(readme: str, heading: str, nxt: str) -> str:
+    start = readme.index(heading)
+    end = readme.index(nxt, start + len(heading))
+    return readme[start:end]
+
+
+def test_quick_start_shows_a_running_product_visual(readme: str) -> None:
+    """A new reader sees the running product next to the first commands.
+
+    The invariant is one local image with non-empty alt text in the Quick Start
+    section, and that the file exists. Pinning today's filename would fail a
+    later replacement that still shows the product.
+    """
+    block = _section(readme, "## Quick Start", "## Releases")
+    images = _MD_IMAGE.findall(block)
+    assert images, "Quick Start has no product visual"
+    alt, src = images[0]
+    assert alt.strip(), "product visual has empty alt text"
+    assert not src.startswith(("http://", "https://")), (
+        "product visual must be a file in this repo, not a remote URL"
+    )
+    path = README.parent / src
+    assert path.is_file(), f"product visual is missing: {src}"
+    assert path.stat().st_size > 0, f"product visual is empty: {src}"
+
+
+def test_quick_start_tells_a_new_reader_how_to_reach_the_ui(readme: str) -> None:
+    """Clone-and-build stays the path while there is no public image.
+
+    The clone directory name is already guarded. This pins the rest a new
+    reader needs: Docker, the env file, a start command, and the local URL.
+    """
+    block = _section(readme, "## Quick Start", "## Releases")
+    assert "Docker" in block
+    assert "cp .env.example .env" in block
+    assert "docker compose up" in block
+    assert "http://localhost:3000" in block
+    assert "docker pull" not in block
+
+
+def test_roadmap_lists_open_work_tied_to_issues(readme: str) -> None:
+    """The roadmap is forward work, not a list of finished boxes.
+
+    Each unchecked item must point at a core issue. Pinning today's issue
+    numbers would fail when that work ships and the item is replaced.
+    """
+    block = _section(readme, "## Roadmap", "## AI Agent Integration")
+    open_items = [line for line in block.splitlines() if line.startswith("- [ ]")]
+    assert open_items, "roadmap has no unchecked item"
+    checked_only = [line for line in block.splitlines() if line.startswith("- [x]")]
+    assert not checked_only, f"roadmap still lists finished work as checked boxes: {checked_only}"
+    for item in open_items:
+        assert _ISSUE_LINK.search(item), f"open roadmap item is not tied to a core issue: {item!r}"
+
+
+def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
+    readme: str,
+) -> None:
+    """Until a second package is anonymously pullable, do not say docker pull.
+
+    The private-image warning already names the existing package. An
+    instruction to pull it would send a new reader at a denied registry.
+    """
+    assert "There is no publicly pullable image yet" in readme
+    pull_lines = [
+        line
+        for line in readme.splitlines()
+        if "docker pull" in line.lower()
+        and "denied" not in line.lower()
+        and "no publicly pullable" not in line.lower()
+    ]
+    assert not pull_lines, (
+        f"README tells the reader to docker pull while the image is private: {pull_lines}"
+    )

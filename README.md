@@ -33,14 +33,25 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 ## Quick Start
 
+You need Docker Engine 24+ with Compose v2. There is no public image to pull yet, so this path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name.
+
+![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
+
+The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
+
 ### Docker (recommended)
+
+1. Clone the repository into `datanika`.
+2. Copy `.env.example` to `.env` and edit the settings. At minimum set `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SECRET_KEY`, and keep the matching values inside `DATABASE_URL` and `REDIS_URL`.
+3. Start the stack. Compose builds the image from this checkout.
+4. Open http://localhost:3000 and create an account. The CSV → DuckDB template is the first pipeline that needs no warehouse credentials.
 
 ```bash
 git clone https://github.com/datanika-io/datanika-core.git datanika
 cd datanika
 cp .env.example .env
 # Edit .env with your settings
-docker compose up -d
+docker compose up -d --build
 ```
 
 App available at http://localhost:3000
@@ -143,17 +154,11 @@ this footnote's date looks old, check the source rather than trusting the number
 
 ## Roadmap
 
-- [x] 39 connectors (databases, SaaS APIs, files, streaming)
-- [x] dbt transformations, tests, snapshots, packages
-- [x] REST API v1 with OpenAPI/Swagger and typed per-connector inline schemas
-- [x] AI-agent compatibility (`/llms.txt`, agent-guide, 5-tier API, golden-path loop, `?wait=true`, `Idempotency-Key`, run cancel, MCP server)
-- [x] Pipeline templates (one-click setup)
-- [x] In-app notification center with Slack, Telegram, Email, Webhook channels
-- [x] SSO (SAML/OIDC) for Enterprise
-- [x] Usage-based billing (cloud plugin)
-- [x] at least 7,000 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed)
-- [x] Kubernetes Helm chart — in-tree at [`deploy/helm/datanika/`](deploy/helm/datanika/); installs the same image as the Compose path. Bundled Postgres/Redis are single-replica and not production-grade — point it at managed databases (see the chart README)
-- [x] Data lineage visualization
+Shipped work is listed under Features. The suite currently has at least 7,000 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed). Open work:
+
+- [ ] A second, anonymously pullable core-only image, while `ghcr.io/datanika-io/datanika-core` stays private ([#1785](https://github.com/datanika-io/datanika-core/issues/1785))
+- [ ] Publish the nightly connector smoke result as a public per-connector status ([#1777](https://github.com/datanika-io/datanika-core/issues/1777))
+- [ ] Fail a pending run that the queue never starts, without failing a run that is still queued ([#1772](https://github.com/datanika-io/datanika-core/issues/1772))
 
 ---
 

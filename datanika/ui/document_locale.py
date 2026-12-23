@@ -17,9 +17,10 @@ import reflex as rx
 # ``code`` / ``pre`` cover inline and block code, SQL previews, shown API keys,
 # cron expressions rendered as ``rx.code``, and identifier chips. ``#sql-editor``
 # is the SQL statement in the editor. ``[data-ltr]`` marks connection-form
-# hostnames, URLs, file paths, JSON, and API-key fields.
+# hostnames, URLs, file paths, JSON, and API-key fields. Heuristic marks use
+# ``data-ltr-auto`` so a later text change can clear them.
 DOCUMENT_LOCALE_CSS = """
-code, pre, kbd, samp, #sql-editor, [data-ltr="true"] {
+code, pre, kbd, samp, #sql-editor, [data-ltr="true"], [data-ltr-auto="true"] {
   direction: ltr;
   unicode-bidi: isolate;
 }
@@ -28,7 +29,8 @@ html[dir="rtl"] pre,
 html[dir="rtl"] kbd,
 html[dir="rtl"] samp,
 html[dir="rtl"] #sql-editor,
-html[dir="rtl"] [data-ltr="true"] {
+html[dir="rtl"] [data-ltr="true"],
+html[dir="rtl"] [data-ltr-auto="true"] {
   text-align: left;
 }
 """.strip()
@@ -56,6 +58,20 @@ DOCUMENT_LOCALE_JS = r"""
     node.setAttribute("dir", "ltr");
     node.setAttribute("data-ltr", "true");
     node.style.unicodeBidi = "isolate";
+  }
+
+  function markAuto(node) {
+    markLtr(node);
+    node.setAttribute("data-ltr-auto", "true");
+  }
+
+  function unmarkAuto(node) {
+    if (!node || node.nodeType !== 1) return;
+    if (node.getAttribute("data-ltr-auto") !== "true") return;
+    node.removeAttribute("data-ltr-auto");
+    node.removeAttribute("data-ltr");
+    if (node.getAttribute("dir") === "ltr") node.removeAttribute("dir");
+    node.style.unicodeBidi = "";
   }
 
   function looksLikeCron(text) {
@@ -96,10 +112,29 @@ DOCUMENT_LOCALE_JS = r"""
   }
 
   function looksLikeIdentifier(text) {
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(text);
+    // A bare English word is a label or a status, not a schema identifier.
+    if (/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(text)) return true;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(text)) return false;
+    return text.indexOf("_") !== -1 || /\d/.test(text);
+  }
+
+  function looksLikeSection63(text) {
+    return (
+      looksLikeCron(text) ||
+      looksLikeHostname(text) ||
+      looksLikeConnectionOrUrl(text) ||
+      looksLikePath(text) ||
+      looksLikeJson(text) ||
+      looksLikeApiKey(text) ||
+      looksLikeNumericValue(text) ||
+      looksLikeIdentifier(text)
+    );
   }
 
   function isolateSection63Runs(root) {
+    var stale = root.querySelectorAll("[data-ltr-auto='true']");
+    for (var s = 0; s < stale.length; s++) unmarkAuto(stale[s]);
+
     var marked = root.querySelectorAll("code, pre, kbd, samp, #sql-editor, [data-ltr='true']");
     for (var i = 0; i < marked.length; i++) markLtr(marked[i]);
 
@@ -110,18 +145,7 @@ DOCUMENT_LOCALE_JS = r"""
       if (el.children.length > 0) continue;
       var text = (el.textContent || "").trim();
       if (!text) continue;
-      if (
-        looksLikeCron(text) ||
-        looksLikeHostname(text) ||
-        looksLikeConnectionOrUrl(text) ||
-        looksLikePath(text) ||
-        looksLikeJson(text) ||
-        looksLikeApiKey(text) ||
-        looksLikeNumericValue(text) ||
-        looksLikeIdentifier(text)
-      ) {
-        markLtr(el);
-      }
+      if (looksLikeSection63(text)) markAuto(el);
     }
   }
 
@@ -143,7 +167,11 @@ DOCUMENT_LOCALE_JS = r"""
   var observer = new MutationObserver(function () {
     isolateSection63Runs(document);
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true
+  });
 })();
 """.strip()
 

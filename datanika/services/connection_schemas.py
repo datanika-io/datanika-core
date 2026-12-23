@@ -449,7 +449,7 @@ CONFIG_SCHEMAS: dict[str, dict] = {
     "s3": _schema(
         {
             "bucket_url": _str("S3 bucket URL, e.g. s3://my-bucket/path/prefix/"),
-            "aws_access_key_id": _str("AWS access key ID (optional with IAM role)"),
+            "aws_access_key_id": _str("AWS access key ID (optional with IAM role)", sensitive=True),
             "aws_secret_access_key": _str(
                 "AWS secret access key (optional with IAM role)", sensitive=True
             ),

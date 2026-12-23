@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from datanika.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, document_dir, document_lang
+from datanika.ui.components.secure_input import LTR_CONFIG_FIELDS
 from datanika.ui.state.i18n_state import I18nState
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -143,6 +144,37 @@ class TestRunsThatStayLeftToRightInArabic:
         ):
             assert marker in helper.lower()
 
+    def test_an_ordinary_ascii_word_is_not_treated_as_an_identifier(self):
+        helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
+        # A translated sentence stays right to left. A bare English word such as
+        # "English" or "pending" is a label, not a schema identifier.
+        assert "return /^[A-Za-z_][A-Za-z0-9_]*$/.test(text);" not in helper
+        assert "data-ltr-auto" in helper
+
+    def test_heuristic_ltr_marks_are_cleared_when_the_text_changes(self):
+        helper = DOCUMENT_LOCALE.read_text(encoding="utf-8")
+        assert "data-ltr-auto" in helper
+        assert "removeAttribute" in helper
+        assert "characterData" in helper
+
+    def test_connection_fields_that_hold_section_6_3_values_are_ltr(self):
+        # Values a person edits: URLs, keys, hosts, paths, identifiers.
+        # A user-written connection name stays in the page direction.
+        for field in (
+            "spreadsheet_url",
+            "aws_access_key_id",
+            "aws_secret_access_key",
+            "developer_token",
+            "bootstrap_servers",
+            "owner",
+            "folder_path",
+            "instance_url",
+            "schema_registry_url",
+        ):
+            assert field in LTR_CONFIG_FIELDS
+        assert "name" not in LTR_CONFIG_FIELDS
+        assert "list_title" not in LTR_CONFIG_FIELDS
+
 
 class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
     def test_i18n_state_still_reads_the_existing_locale_cookie_only(self):
@@ -157,7 +189,7 @@ class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
         import subprocess
 
         diff = subprocess.check_output(
-            ["git", "diff", "origin/dev", "--", "datanika/ui/pages/connections.py"],
+            ["git", "diff", "origin/dev...HEAD", "--", "datanika/ui/pages/connections.py"],
             cwd=ROOT,
             text=True,
         )
@@ -167,7 +199,7 @@ class TestThisChangeAddsNoStoreAndLeavesReservedPagesAlone:
         import subprocess
 
         diff = subprocess.check_output(
-            ["git", "diff", "origin/dev", "--", "datanika/ui/pages/oauth_consent.py"],
+            ["git", "diff", "origin/dev...HEAD", "--", "datanika/ui/pages/oauth_consent.py"],
             cwd=ROOT,
             text=True,
         )

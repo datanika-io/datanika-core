@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 from collections.abc import Callable, Iterator
 from decimal import Context, Decimal, InvalidOperation
 from pathlib import PurePosixPath
@@ -1375,6 +1376,31 @@ _CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
 _CSV_BOOL = {"true": True, "false": False}
 # Arrow decimal128 holds 38 digits. The process default Decimal context is 28.
 _CSV_DECIMAL_CONTEXT = Context(prec=38)
+# pandas default NA tokens. The load still uses dtype=str, which turns these
+# into missing values; the scan must type the column from the remaining cells.
+_CSV_PANDAS_NA = frozenset(
+    {
+        "",
+        "#N/A",
+        "#N/A N/A",
+        "#NA",
+        "-1.#IND",
+        "-1.#QNAN",
+        "-NaN",
+        "-nan",
+        "1.#IND",
+        "1.#QNAN",
+        "<NA>",
+        "N/A",
+        "NA",
+        "NULL",
+        "NaN",
+        "None",
+        "n/a",
+        "nan",
+        "null",
+    }
+)
 
 
 def _csv_raw_text(value) -> str | None:
@@ -1418,11 +1444,56 @@ def _csv_decimal_parts(text: str) -> tuple[int, int]:
     return max(digits - scale, 0), scale
 
 
+def _csv_scan_encoding(encoding: str | None) -> str:
+    """UTF-8 loads strip a BOM, matching ``pd.read_csv``."""
+    enc = encoding or "utf-8"
+    if enc.lower().replace("_", "-") in {"utf-8", "utf8"}:
+        return "utf-8-sig"
+    return enc
+
+
+def _csv_scan_delimiter(sep: str | None) -> str | None:
+    """``csv.reader`` needs one character. pandas treats ``\\t`` as a tab."""
+    if not sep:
+        return None
+    if sep == "\\t":
+        return "\t"
+    return sep
+
+
+def _csv_raise_field_limit() -> int:
+    """Lift the stdlib field cap so the scan can read what pandas already reads."""
+    previous = csv.field_size_limit()
+    candidate = sys.maxsize
+    while candidate > previous:
+        try:
+            csv.field_size_limit(candidate)
+            return previous
+        except OverflowError:
+            candidate //= 2
+    return previous
+
+
+def _csv_pandas_headers(header: list[str]) -> list[str]:
+    """Name empty header cells the way ``pd.read_csv`` does."""
+    names: list[str] = []
+    for index, raw in enumerate(header):
+        name = str(raw).lstrip("\ufeff")
+        if name == "":
+            name = f"Unnamed: {index}"
+        names.append(name)
+    return names
+
+
+def _csv_scan_missing(text: str | None) -> bool:
+    return text is None or text in _CSV_PANDAS_NA
+
+
 def _csv_text_stream(handle, encoding: str | None):
     """Return a text stream for ``csv.reader``. Detach so the caller still owns ``handle``."""
     if isinstance(handle, io.TextIOBase):
         return handle, None
-    wrapper = io.TextIOWrapper(handle, encoding=encoding or "utf-8", newline="")
+    wrapper = io.TextIOWrapper(handle, encoding=_csv_scan_encoding(encoding), newline="")
     return wrapper, wrapper
 
 
@@ -1438,16 +1509,22 @@ def _csv_scan_types(
     load chunk before the second (SPEC_RUN_CANCELLATION §7 2b).
     """
     stream, wrapper = _csv_text_stream(handle, encoding)
+    previous_limit = _csv_raise_field_limit()
     try:
         reader_kwargs: dict = {}
-        if sep:
-            reader_kwargs["delimiter"] = sep
+        delimiter = _csv_scan_delimiter(sep)
+        if delimiter:
+            reader_kwargs["delimiter"] = delimiter
         reader = csv.reader(stream, **reader_kwargs)
-        try:
-            header = next(reader)
-        except StopIteration:
+        header = None
+        for row in reader:
+            if not row or all(cell == "" for cell in row):
+                continue
+            header = row
+            break
+        if header is None:
             return {}, {}
-        columns = [str(name) for name in header]
+        columns = _csv_pandas_headers(header)
         kinds: dict[str, set[str]] = {column: set() for column in columns}
         decimals: dict[str, tuple[int, int]] = {column: (1, 0) for column in columns}
         for row in reader:
@@ -1456,7 +1533,7 @@ def _csv_scan_types(
             for index, column in enumerate(columns):
                 value = row[index] if index < len(row) else None
                 text = _csv_raw_text(value)
-                if text is None:
+                if _csv_scan_missing(text):
                     continue
                 kind = _csv_token_kind(text)
                 kinds[column].add(kind)
@@ -1470,6 +1547,7 @@ def _csv_scan_types(
                 )
         return kinds, decimals
     finally:
+        csv.field_size_limit(previous_limit)
         if wrapper is not None:
             wrapper.detach()
 

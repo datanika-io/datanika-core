@@ -22,27 +22,52 @@ from datanika.services.dlt_runner import DltRunnerService
 duckdb = pytest.importorskip("duckdb", reason="CSV type probes assert against a real DuckDB")
 
 
-def _load_csv(tmp_path, name: str, body: str, table: str) -> str:
+def _load_csv(
+    tmp_path,
+    name: str,
+    body: str,
+    table: str,
+    *,
+    delimiter: str | None = None,
+    raw: bytes | None = None,
+) -> str:
     source_dir = tmp_path / "src"
     source_dir.mkdir(parents=True)
-    (source_dir / name).write_text(body, encoding="utf-8")
+    path = source_dir / name
+    if raw is None:
+        path.write_text(body, encoding="utf-8")
+    else:
+        path.write_bytes(raw)
     db_path = str(tmp_path / "scratch.duckdb")
     runner = DltRunnerService(pipelines_dir=str(tmp_path / "dlt"))
+    dlt_config = {
+        "write_disposition": "replace",
+        "bucket_url": str(source_dir),
+        "table_name": table,
+    }
+    if delimiter is not None:
+        dlt_config["delimiter"] = delimiter
     runner.execute(
         pipeline_id=1,
         source_type="csv",
         source_config={},
         destination_type="duckdb",
         destination_config={"path": db_path},
-        dlt_config={
-            "write_disposition": "replace",
-            "bucket_url": str(source_dir),
-            "table_name": table,
-        },
+        dlt_config=dlt_config,
         dataset_name="probe",
         run_id=1,
     )
     return db_path
+
+
+def _column_type(db_path: str, table: str, column: str) -> str:
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        rows = con.execute(f"DESCRIBE probe.{table}").fetchall()
+    finally:
+        con.close()
+    types = {name: dtype for name, dtype, *_ in rows}
+    return types[column]
 
 
 def test_mixed_numeric_csv_column_loads_through_arrow(tmp_path):
@@ -231,3 +256,172 @@ def test_csv_type_scan_does_not_hold_the_whole_file_at_first_yield(tmp_path):
     assert landed == row_count
     assert first_yield_rows["n"] == 1000
     assert first_yield_live_full["n"] == 0
+
+
+def test_csv_utf8_bom_keeps_scanned_decimal_type(tmp_path):
+    """A UTF-8 BOM must not hide the first header from the type scan.
+
+    On a04493f the scan keyed ``\\ufeffamount``, the load named ``amount``,
+    and the decimal column landed as VARCHAR ``'5.50'``. A no-BOM control
+    landed ``DECIMAL(3,2)``.
+    """
+    body = "amount\n5.50\n"
+    control_db = _load_csv(tmp_path / "plain", "amounts.csv", body, "amounts")
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    bom_db = _load_csv(
+        tmp_path / "bom",
+        "amounts.csv",
+        body,
+        "amounts",
+        raw=b"\xef\xbb\xbf" + body.encode("utf-8"),
+    )
+    con = duckdb.connect(bom_db, read_only=True)
+    try:
+        landed = con.execute("SELECT amount FROM probe.amounts").fetchone()[0]
+    finally:
+        con.close()
+    assert _column_type(bom_db, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed)) == Decimal("5.50")
+
+
+def test_csv_pandas_missing_tokens_keep_decimal_type(tmp_path):
+    """Pandas default NA tokens must not change a decimal column's type.
+
+    On a04493f, ``NA`` beside ``5.50`` landed ``amount`` as VARCHAR, and
+    ``NaN`` beside ``5.50`` landed ``DECIMAL(38,18)`` with value
+    ``5.500000000000000000``.
+    """
+    na_db = _load_csv(
+        tmp_path / "na",
+        "amounts.csv",
+        "amount\nNA\n5.50\n",
+        "amounts",
+    )
+    con = duckdb.connect(na_db, read_only=True)
+    try:
+        na_rows = con.execute("SELECT amount FROM probe.amounts").fetchall()
+    finally:
+        con.close()
+    assert _column_type(na_db, "amounts", "amount").upper() == "DECIMAL(3,2)"
+    assert {None if row[0] is None else Decimal(str(row[0])) for row in na_rows} == {
+        None,
+        Decimal("5.50"),
+    }
+
+    nan_db = _load_csv(
+        tmp_path / "nan",
+        "amounts.csv",
+        "amount\nNaN\n5.50\n",
+        "amounts",
+    )
+    con = duckdb.connect(nan_db, read_only=True)
+    try:
+        nan_rows = con.execute("SELECT amount FROM probe.amounts ORDER BY amount").fetchall()
+        nan_text = con.execute("SELECT CAST(amount AS VARCHAR) FROM probe.amounts").fetchall()
+    finally:
+        con.close()
+    assert _column_type(nan_db, "amounts", "amount").upper() == "DECIMAL(3,2)"
+    assert Decimal("5.50") in {None if row[0] is None else Decimal(str(row[0])) for row in nan_rows}
+    assert "5.500000000000000000" not in {row[0] for row in nan_text}
+
+
+def test_csv_leading_blank_line_keeps_file_wide_types(tmp_path):
+    """A leading blank line must not drop the scanned header.
+
+    On a04493f the scan recorded no columns, pandas still named ``amount``
+    and ``note``, and ``amount`` landed as VARCHAR.
+    """
+    db_path = _load_csv(
+        tmp_path,
+        "amounts.csv",
+        "\namount,note\n5.50,ok\n",
+        "amounts",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(db_path, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "ok"
+
+
+def test_csv_empty_header_uses_pandas_unnamed_column(tmp_path):
+    """An empty header must type the pandas ``Unnamed: N`` column.
+
+    On a04493f the scan keyed the empty name, pandas named ``Unnamed: 1``,
+    and ``unnamed_1`` landed as VARCHAR ``'5.50'``.
+    """
+    db_path = _load_csv(
+        tmp_path,
+        "amounts.csv",
+        "name,,note\nAda,5.50,ok\n",
+        "amounts",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT unnamed_1 FROM probe.amounts").fetchone()[0]
+    finally:
+        con.close()
+    assert _column_type(db_path, "amounts", "unnamed_1").upper().startswith("DECIMAL")
+    assert Decimal(str(landed)) == Decimal("5.50")
+
+
+def test_csv_backslash_t_delimiter_scans_as_tab(tmp_path):
+    """The form delimiter ``\\t`` must scan the same tab-separated file pandas loads.
+
+    On a04493f extract failed with ``TypeError: "delimiter" must be a
+    1-character string``. A real tab delimiter landed ``amount`` as
+    ``DECIMAL(3,2)``. The English placeholder is ``, or ; or \\t — leave empty
+    for comma``.
+    """
+    body = "amount\tnote\n5.50\tok\n"
+    tab_db = _load_csv(
+        tmp_path / "tab",
+        "amounts.csv",
+        body,
+        "amounts",
+        delimiter="\t",
+    )
+    assert _column_type(tab_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    escaped_db = _load_csv(
+        tmp_path / "escaped",
+        "amounts.csv",
+        body,
+        "amounts",
+        delimiter="\\t",
+    )
+    con = duckdb.connect(escaped_db, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(escaped_db, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "ok"
+
+
+def test_csv_large_field_survives_the_type_scan(tmp_path):
+    """A field pandas can read must not fail the stdlib type scan.
+
+    On a04493f a 131073-character field failed extract with
+    ``field larger than field limit (131072)``. pandas read that same field.
+    """
+    note = "x" * 131073
+    db_path = _load_csv(
+        tmp_path,
+        "wide.csv",
+        f"note,amount\n{note},5.50\n",
+        "wide",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT length(note), amount FROM probe.wide").fetchone()
+    finally:
+        con.close()
+    assert landed[0] == 131073
+    assert _column_type(db_path, "wide", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[1])) == Decimal("5.50")

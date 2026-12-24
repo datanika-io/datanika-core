@@ -121,10 +121,21 @@ def _guard_fn():
 
 class TestTheGuard:
     @pytest.mark.asyncio
-    async def test_it_redirects_a_valid_session(self, auth):
+    async def test_it_redirects_a_valid_session(self, db_session, auth):
         """AC1.1. Red against today's code: there is no guard, so nothing redirects."""
-        st = _AuthStandIn(access_token=auth.create_access_token(1, 2))
-        assert _redirect_target(_one(await _guard_fn()(st))) == "/"
+        svc = UserService(auth)
+        user = svc.register_user(db_session, "guard@example.com", PASSWORD, "Guard")
+        org = Organization(name="Guard Org", slug=f"guard-{user.id}")
+        db_session.add(org)
+        db_session.flush()
+        db_session.add(Membership(user_id=user.id, org_id=org.id, role="owner"))
+        db_session.flush()
+        session_cm = MagicMock()
+        session_cm.__enter__.return_value = db_session
+        session_cm.__exit__.return_value = False
+        st = _AuthStandIn(access_token=auth.create_access_token(user.id, org.id))
+        with patch("datanika.ui.state.auth_state.get_sync_session", return_value=session_cm):
+            assert _redirect_target(_one(await _guard_fn()(st))) == "/"
 
     @pytest.mark.asyncio
     async def test_it_passes_a_signed_out_visitor(self):

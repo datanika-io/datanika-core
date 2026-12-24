@@ -13,8 +13,8 @@ and covered by eight tests — could never run, because nothing called it.
 The tests here are about the three properties that follow, in the order they
 matter:
 
-1. A live access token costs **no database read**. Revalidation on every page
-   load is only acceptable if the common case is a signature check.
+1. A live access token is accepted only when it was minted at or after
+   ``users.password_changed_at``.
 2. An aged-out access token renews **silently** through the refresh token, so
    enforcing the expiry is invisible to a user who is using the product.
 3. A refresh token that ``redeem_refresh_token`` refuses ends the session and
@@ -119,23 +119,20 @@ class _SessionCtx:
 
 
 class TestTheHappyPathIsFree:
-    def test_a_live_access_token_revalidates_without_touching_the_database(self, auth, user):
+    def test_a_live_access_token_minted_after_the_last_credential_update_is_accepted(
+        self, auth, db_session, user
+    ):
         u, org = user
         st = _state(
             access_token=auth.create_access_token(u.id, org.id),
             refresh_token=auth.create_refresh_token(u.id),
             current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
         )
-        opened = _SessionCtx(MagicMock())
         with (
             patch.object(auth_state_module.settings, "secret_key", SECRET),
-            patch.object(auth_state_module, "get_sync_session", opened),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
         ):
             assert st._revalidate_session() is True
-        assert opened.entered == 0, (
-            "a valid access token opened a database session; revalidating on every "
-            "page load is only affordable as a signature check"
-        )
 
     def test_an_empty_token_is_refused_without_touching_the_database(self):
         st = _state()
@@ -212,6 +209,58 @@ class TestExpiryIsEnforced:
 
 
 class TestPasswordChangeEndsOtherSessions:
+    def test_a_live_access_token_minted_before_a_credential_update_is_refused(
+        self, auth, db_session, user
+    ):
+        """A still-unexpired access token must not outlive the credential update.
+
+        The refresh-token check never runs while the access token is live, so
+        another session keeps working until that token ages out unless
+        revalidation compares the access token's ``iat`` with
+        ``users.password_changed_at``.
+        """
+        u, org = user
+        st = _state(
+            access_token=auth.create_access_token(u.id, org.id),
+            refresh_token=auth.create_refresh_token(u.id),
+            current_user=_user_info(u),
+            current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
+        )
+        u.password_changed_at = datetime.now(UTC) + timedelta(minutes=5)
+        db_session.flush()
+
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
+            assert st._revalidate_session() is False
+
+    def test_a_live_access_token_minted_before_a_password_reset_is_refused(
+        self, auth, db_session, user
+    ):
+        """Reset writes the same ``password_changed_at`` column as a change."""
+        from datanika.services.password_reset_service import PasswordResetService
+
+        u, org = user
+        st = _state(
+            access_token=auth.create_access_token(u.id, org.id),
+            refresh_token=auth.create_refresh_token(u.id),
+            current_user=_user_info(u),
+            current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
+        )
+        reset = PasswordResetService(UserService(auth))
+        token = reset.request_reset(db_session, "alice@example.com")
+        assert reset.consume_token(db_session, token, "a brand new password") is not None
+        db_session.flush()
+        u.password_changed_at = datetime.now(UTC) + timedelta(seconds=2)
+        db_session.flush()
+
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
+            assert st._revalidate_session() is False
+
     def test_a_session_whose_refresh_token_predates_a_password_change_is_refused(
         self, auth, db_session, user
     ):

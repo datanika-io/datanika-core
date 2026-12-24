@@ -44,9 +44,9 @@ class User(Base, TimestampMixin):
     #    column onto a *pre-existing password account* on first social login, so
     #    gating on it would drop current-password re-verification for people who
     #    do have one.
-    # 2. Refresh tokens minted before it are refused at redemption. That is the
-    #    only long-lived credential we issue (7 days) and the only revocation
-    #    available — there is no durable session to invalidate.
+    # 2. Access and refresh tokens minted before it are refused. Access-token
+    #    revalidation and refresh redemption share one helper, so a credential
+    #    update ends other sessions on the next check.
     password_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

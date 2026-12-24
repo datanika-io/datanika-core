@@ -100,10 +100,11 @@ ALGORITHM = "HS256"
 # Session lifetime — founder decision, 2026-08-30 (#671).
 #
 # 10 minutes is short because it is not a session length: it is how long a
-# stolen access token stays usable, and how long a password change takes to
-# lock out the sessions it was meant to lock out. The user never sees it,
-# because ``AuthState._revalidate_session`` renews silently from the refresh
-# token on the next page load.
+# stolen access token stays usable. A password change or reset ends other
+# sessions on the next revalidation, which compares the token ``iat`` with
+# ``users.password_changed_at``. The user never sees the TTL, because
+# ``AuthState._revalidate_session`` renews silently from the refresh token
+# on the next page load.
 #
 # ⚠️ These are the *only* numbers. Passing ``expires_minutes`` explicitly is
 # for tests that need an already-expired token; a caller that hardcodes a

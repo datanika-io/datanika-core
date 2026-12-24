@@ -148,9 +148,8 @@ class BaseState(rx.State):
           password reset. Neither guard. A guard on ``logout`` in particular
           strands a user in a session they cannot end.
 
-        The common case stays free: ``_revalidate_session`` returns on a
-        signature check with **no database read**, and only an aged-out token
-        pays for a query.
+        ``_revalidate_session`` reads ``users.password_changed_at`` so a
+        credential update ends this session on the next guarded action.
 
         ⚠️ **``_get_org_id`` is still deliberately NOT guarded** (#673 AC5) and
         this method must not be called from it. It is on the read path and runs
@@ -188,10 +187,9 @@ class BaseState(rx.State):
         to end. Every such handler already routes through here, so this is the
         one place that covers all of them.
 
-        The common case stays free: ``_revalidate_session`` returns on a
-        signature check with **no database read**, and only an aged-out token
-        pays for a query. That is what makes a per-handler guard affordable, and
-        it is asserted by a test.
+        ``_revalidate_session`` reads ``users.password_changed_at`` on every
+        guarded action, so a credential update reaches a tab that never
+        navigates.
 
         ⚠️ **``_get_org_id`` is deliberately NOT guarded** (#673 AC5). It is on
         the read path and is called while rendering, so revalidating there would

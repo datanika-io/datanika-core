@@ -103,6 +103,43 @@ class TestChangePasswordHandler:
         assert svc.authenticate(db_session, "alice@example.com", "a whole new password")
 
     @pytest.mark.asyncio
+    async def test_success_reissues_access_and_refresh_tokens(self, db_session, user):
+        """The session that changed the password must outlive the old access token.
+
+        Revalidation now refuses a token minted before ``password_changed_at``,
+        so the current session has to receive a fresh pair the way
+        ``_apply_org_switch`` already mints both.
+        """
+        auth_svc = AuthService("test-secret")
+        # Distinct lifetime so a same-second remint cannot reproduce the old string.
+        old_access = auth_svc.create_access_token(user.id, 1, expires_minutes=9)
+        old_refresh = auth_svc.create_refresh_token(user.id)
+        st = _state(user.id, 1)
+        auth_state = st.get_state.return_value
+        auth_state.access_token = old_access
+        auth_state.refresh_token = old_refresh
+
+        with patch.object(acc.settings, "secret_key", "test-secret"):
+            await _change(
+                st,
+                db_session,
+                current_password="correct horse",
+                password="a whole new password",
+                confirm="a whole new password",
+            )
+
+        assert st.success is True
+        assert auth_state.access_token != old_access
+        new_access = auth_svc.decode_token(auth_state.access_token, expected_type="access")
+        new_refresh = auth_svc.decode_token(auth_state.refresh_token, expected_type="refresh")
+        assert new_access is not None
+        assert new_refresh is not None
+        db_session.refresh(user)
+        checker = UserService(auth_svc)
+        assert checker.token_issued_before_password_change(user, new_access) is False
+        assert checker.redeem_refresh_token(db_session, auth_state.refresh_token) is not None
+
+    @pytest.mark.asyncio
     async def test_wrong_current_password_leaves_the_hash_untouched(self, db_session, user):
         before = user.password_hash
         st = _state(user.id, 1)

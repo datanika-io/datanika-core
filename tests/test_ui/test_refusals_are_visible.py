@@ -109,6 +109,23 @@ def _caller(auth_stand_in):
     return st
 
 
+def _session_ctx(session):
+    """``db_session`` as a context manager whose ``commit`` is a ``flush``."""
+
+    class _Ctx:
+        def __call__(self):
+            return self
+
+        def __enter__(self):
+            session.commit = session.flush
+            return session
+
+        def __exit__(self, *exc):
+            return False
+
+    return _Ctx()
+
+
 def _signed_in(auth_svc, u, org, role, *, access_minutes=10):
     from sqlalchemy.orm import object_session
 
@@ -126,7 +143,9 @@ def _signed_in(auth_svc, u, org, role, *, access_minutes=10):
 
 class TestARefusalReachesTheStateTheShellReads:
     @pytest.mark.asyncio
-    async def test_a_denied_role_is_recorded_where_page_layout_can_see_it(self, auth, user):
+    async def test_a_denied_role_is_recorded_where_page_layout_can_see_it(
+        self, auth, db_session, user
+    ):
         """The defect, in one assertion.
 
         Before this, the only record of the refusal was ``st.error_message`` —
@@ -136,7 +155,10 @@ class TestARefusalReachesTheStateTheShellReads:
         a = _signed_in(auth, u, org, "viewer")
         st = _caller(a)
 
-        with patch.object(auth_state_module.settings, "secret_key", SECRET):
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _session_ctx(db_session)),
+        ):
             allowed = await BaseState._check_role(st, "editor")
 
         assert allowed is False
@@ -168,7 +190,7 @@ class TestARefusalReachesTheStateTheShellReads:
         )
 
     @pytest.mark.asyncio
-    async def test_a_permitted_action_clears_a_previous_refusal(self, auth, user):
+    async def test_a_permitted_action_clears_a_previous_refusal(self, auth, db_session, user):
         """Otherwise the callout outlives the condition that raised it.
 
         Navigation clears it too (``check_auth``), but a user who is granted a
@@ -179,7 +201,10 @@ class TestARefusalReachesTheStateTheShellReads:
         a.action_error = "Permission denied. Requires editor role or higher."
         st = _caller(a)
 
-        with patch.object(auth_state_module.settings, "secret_key", SECRET):
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _session_ctx(db_session)),
+        ):
             allowed = await BaseState._check_role(st, "editor")
 
         assert allowed is True

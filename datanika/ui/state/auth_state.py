@@ -891,25 +891,29 @@ class AuthState(rx.State):
     def _revalidate_session(self) -> bool:
         """Whether this session may continue — renewing the access token if needed.
 
-        Called from every protected page load, so the common case has to be
-        cheap: a valid access token returns on a signature check with **no
-        database read**. Only an aged-out token pays for a query.
+        A live access token is decoded, then checked against
+        ``users.password_changed_at`` through
+        ``UserService.token_issued_before_password_change``. That is the same
+        helper ``redeem_refresh_token`` uses, so a password change or reset
+        ends every other session on the next revalidation rather than waiting
+        for the access token to expire.
 
-        The renewal goes through ``UserService.redeem_refresh_token``, which is
-        where the ``password_changed_at`` comparison lives. That is what makes a
-        password change end other sessions: the access token those sessions hold
-        expires within ``ACCESS_TOKEN_TTL_MINUTES``, and the refresh token they
-        would renew with was minted before the change, so it is refused.
-
-        Revocation latency is therefore the access-token TTL, not zero. Making
-        it zero means reading ``password_changed_at`` on every protected page
-        load; 10 minutes was the founder's call on that trade (#671).
+        An aged-out access token still renews through
+        ``UserService.redeem_refresh_token``.
         """
         if not self.access_token:
             return False
 
         auth = AuthService(settings.secret_key)
-        if auth.decode_token(self.access_token, expected_type="access") is not None:
+        payload = auth.decode_token(self.access_token, expected_type="access")
+        if payload is not None:
+            svc = self._get_user_service()
+            with get_sync_session() as session:
+                user = svc.get_user(session, payload.get("user_id", 0))
+                if user is None or not user.is_active:
+                    return False
+                if svc.token_issued_before_password_change(user, payload):
+                    return False
             return True
 
         if not self.refresh_token:

@@ -115,7 +115,7 @@ You can also configure via environment variables:
 | `create_connection` | Create a new data connection |
 | `create_upload` | Create a new upload (extract + load) |
 | `create_pipeline` | Create a new pipeline (dbt orchestration) |
-| `create_transformation` | Create a new dbt SQL transformation. Optional `tests_config` sets dbt generic tests |
+| `create_transformation` | Create a new dbt SQL transformation. Optional `tests_config` sets dbt generic tests. Optional `destination_connection_id` is the warehouse compile, preview, and run use |
 | `update_transformation` | Update an existing transformation, including `sql_body` and `tests_config` |
 | `bulk_import` | Bulk-create resources from JSON v2 format |
 | `trigger_upload` | Trigger an upload run |

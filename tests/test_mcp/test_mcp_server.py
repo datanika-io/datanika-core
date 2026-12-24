@@ -129,6 +129,7 @@ class TestWriteGuard:
                 "stg_orders",
                 "SELECT 1",
                 tests_config={"columns": {"id": {"not_null": True}}},
+                destination_connection_id=4027,
             )
 
     async def test_update_transformation_calls_require_write(self):
@@ -281,8 +282,37 @@ class TestWriteToolsCallClient:
             None,
             "staging",
             tests_config,
+            None,
         )
         assert '"id": 9' in result
+
+    async def test_create_transformation_forwards_destination_connection_id(self):
+        import datanika_mcp.server as srv
+
+        srv._allow_write = True
+        mock_client = AsyncMock()
+        mock_client.create_transformation.return_value = {
+            "id": 9,
+            "name": "stg_orders",
+            "destination_connection_id": 4027,
+        }
+        srv._client = mock_client
+
+        result = await srv.create_transformation(
+            "stg_orders",
+            "SELECT id FROM {{ source('raw', 'orders') }}",
+            destination_connection_id=4027,
+        )
+        mock_client.create_transformation.assert_awaited_once_with(
+            "stg_orders",
+            "SELECT id FROM {{ source('raw', 'orders') }}",
+            "view",
+            None,
+            "staging",
+            None,
+            4027,
+        )
+        assert '"destination_connection_id": 4027' in result
 
     async def test_update_transformation_forwards_sql_and_tests(self):
         import datanika_mcp.server as srv

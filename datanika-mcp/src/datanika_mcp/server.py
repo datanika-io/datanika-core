@@ -355,6 +355,7 @@ async def create_transformation(
     description: str | None = None,
     schema_name: str = "staging",
     tests_config: dict | None = None,
+    destination_connection_id: int | None = None,
 ) -> str:
     """Create a new dbt SQL transformation.
 
@@ -369,11 +370,19 @@ async def create_transformation(
         description: Optional description.
         schema_name: Target schema (default 'staging').
         tests_config: Optional dbt generic tests, forwarded to POST /api/v1/transformations.
+        destination_connection_id: Optional destination connection. Compile, preview,
+            and run need this id; REST create already accepts it.
     """
     _session().require_write("create_transformation")
     return json.dumps(
         await _session().client.create_transformation(
-            name, sql_body, materialization, description, schema_name, tests_config
+            name,
+            sql_body,
+            materialization,
+            description,
+            schema_name,
+            tests_config,
+            destination_connection_id,
         ),
         indent=2,
     )

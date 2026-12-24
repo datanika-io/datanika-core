@@ -180,3 +180,70 @@ def test_a_cancel_after_the_first_chunk_leaves_a_partial_load(
     assert run.status == RunStatus.CANCELLED
     assert run.rows_loaded == rows
     assert run.rows_loaded not in (0, None, TOTAL_ROWS)
+
+
+@pytest.fixture
+def csv_upload_double_colon(db_session, encryption, org, tmp_path):
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    lines = ["id::name", "1::alpha", "2::beta", "3::gamma", "4::delta"]
+    (drop / "widgets.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    src = _connection(
+        db_session,
+        encryption,
+        org,
+        "files",
+        ConnectionType.CSV,
+        ConnectionDirection.SOURCE,
+        {"bucket_url": str(drop)},
+    )
+    dest = tmp_path / "dest.duckdb"
+    dst = _connection(
+        db_session,
+        encryption,
+        org,
+        "warehouse",
+        ConnectionType.DUCKDB,
+        ConnectionDirection.DESTINATION,
+        {"path": str(dest)},
+    )
+    upload = Upload(
+        org_id=org.id,
+        name="probe",
+        source_connection_id=src.id,
+        destination_connection_id=dst.id,
+        dlt_config={"file_glob": "widgets.csv", "delimiter": "::"},
+        status=UploadStatus.DRAFT,
+    )
+    db_session.add(upload)
+    db_session.flush()
+    run = svc.create_run(db_session, org.id, NodeType.UPLOAD, upload.id)
+    return upload, run, dest
+
+
+def test_a_cancel_after_the_first_chunk_leaves_a_partial_load_with_multi_character_delimiter(
+    db_session, encryption, org, csv_upload_double_colon
+):
+    """A ``::`` file must keep the first load row when cancel lands before chunk 2.
+
+    On f0bc34a the multi-character type scan called chunked ``pd.read_csv``.
+    The cancel harness counts those scan reads as load chunks, so cancel
+    fired during the scan and the destination stayed empty. Control comma
+    CSV on that head still left 1 destination row.
+    """
+    _upload, run, dest = csv_upload_double_colon
+    actor_id = make_org_admin(db_session, org.id)
+
+    def cancel_the_running_load():
+        assert svc.cancel_run(db_session, org.id, run.id, actor_user_id=actor_id) is not None
+
+    with patch.object(pd, "read_csv", _one_row_chunks(pd.read_csv, cancel_the_running_load)):
+        run_upload(run.id, org.id, session=db_session, encryption=encryption)
+
+    rows = _data_rows(dest)
+    assert rows == 1, rows
+    assert 0 < rows < TOTAL_ROWS
+    db_session.refresh(run)
+    assert run.status == RunStatus.CANCELLED
+    assert run.rows_loaded == rows
+    assert run.rows_loaded not in (0, None, TOTAL_ROWS)

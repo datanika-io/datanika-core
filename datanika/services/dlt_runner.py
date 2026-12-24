@@ -1507,40 +1507,102 @@ def _csv_record_token(
     )
 
 
-def _csv_scan_types_pandas(
-    handle,
-    sep: str,
-    encoding: str | None,
-) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
-    """Scan a multi-character delimiter the way pandas python-engine ``read_csv`` does.
+_CSV_SEP_REGEX_META = frozenset(".^$*+?{}[]\\|()")
 
-    ``csv.reader`` rejects a delimiter longer than one character. pandas treats
-    that value as a regular expression and falls back to the python engine.
-    Chunked reads keep the scan from holding the whole file.
+
+class _CsvCharStream:
+    """One-character lookahead over a text stream."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._buf = ""
+
+    def peek(self, size: int) -> str:
+        while len(self._buf) < size:
+            more = self._stream.read(size - len(self._buf))
+            if not more:
+                break
+            self._buf += more
+        return self._buf
+
+    def take(self, size: int = 1) -> str:
+        chunk = self.peek(size)
+        taken, self._buf = chunk[:size], chunk[size:]
+        return taken
+
+
+def _csv_sep_match_len(chars: _CsvCharStream, sep: str, pattern: re.Pattern[str] | None) -> int:
+    """Return the delimiter width at the current position, or 0."""
+    if pattern is None:
+        return len(sep) if chars.peek(len(sep)) == sep else 0
+    window = max(len(sep) * 4, 32)
+    while True:
+        peeked = chars.peek(window)
+        matched = pattern.match(peeked)
+        if matched:
+            return matched.end()
+        if len(peeked) < window:
+            return 0
+        window *= 2
+
+
+def _csv_iter_multichar_rows(stream, sep: str) -> Iterator[list[str]]:
+    """Yield CSV rows for a delimiter longer than one character.
+
+    ``csv.reader`` rejects that delimiter. pandas treats it as a regular
+    expression. This walk stays on the text stream and does not call
+    ``pd.read_csv``, so a mid-flight cancel that counts chunked pandas reads
+    still sees the first load chunk first.
     """
-    import pandas as pd
-
-    pandas_kwargs: dict = {
-        "dtype": str,
-        "sep": sep,
-        "engine": "python",
-        "chunksize": 1000,
-        "encoding": encoding or _csv_scan_encoding(encoding),
-    }
-    kinds: dict[str, set[str]] = {}
-    decimals: dict[str, tuple[int, int]] = {}
-    columns: list[str] | None = None
-    for chunk in pd.read_csv(handle, **pandas_kwargs):
-        if columns is None:
-            columns = [str(column) for column in chunk.columns]
-            kinds = {column: set() for column in columns}
-            decimals = {column: (1, 0) for column in columns}
-        for column in columns:
-            for value in chunk[column].tolist():
-                _csv_record_token(kinds, decimals, column, _csv_raw_text(value))
-    if columns is None:
-        return {}, {}
-    return kinds, decimals
+    pattern = None if not any(char in _CSV_SEP_REGEX_META for char in sep) else re.compile(sep)
+    chars = _CsvCharStream(stream)
+    while True:
+        if chars.peek(1) == "":
+            return
+        row: list[str] = []
+        field: list[str] = []
+        in_quotes = False
+        while True:
+            current = chars.peek(1)
+            if current == "":
+                row.append("".join(field))
+                yield row
+                return
+            if in_quotes:
+                chars.take()
+                if current != '"':
+                    field.append(current)
+                    continue
+                if chars.peek(1) == '"':
+                    chars.take()
+                    field.append('"')
+                    continue
+                in_quotes = False
+                continue
+            if current == '"' and not field:
+                chars.take()
+                in_quotes = True
+                continue
+            matched = _csv_sep_match_len(chars, sep, pattern)
+            if matched:
+                chars.take(matched)
+                row.append("".join(field))
+                field = []
+                continue
+            if current == "\r":
+                chars.take()
+                if chars.peek(1) == "\n":
+                    chars.take()
+                row.append("".join(field))
+                yield row
+                break
+            if current == "\n":
+                chars.take()
+                row.append("".join(field))
+                yield row
+                break
+            chars.take()
+            field.append(current)
 
 
 def _csv_raise_field_limit() -> int:
@@ -1611,22 +1673,23 @@ def _csv_scan_types(
 ) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
     """Collect file-wide token kinds and decimal layout without holding every row.
 
-    The scan walks the file as text. It does not call ``pd.read_csv`` for a
-    one-character delimiter, so a mid-flight cancel that counts chunked pandas
-    reads still sees the first load chunk before the second
-    (SPEC_RUN_CANCELLATION §7 2b). A delimiter longer than one character cannot
-    go through ``csv.reader``; that scan uses chunked pandas instead.
+    The scan walks the file as text. It does not call ``pd.read_csv``, so a
+    mid-flight cancel that counts chunked pandas reads still sees the first
+    load chunk before the second (SPEC_RUN_CANCELLATION §7 2b). A delimiter
+    longer than one character cannot go through ``csv.reader``; that scan
+    splits the text stream instead.
     """
     delimiter = _csv_scan_delimiter(sep)
-    if delimiter is not None and len(delimiter) != 1:
-        return _csv_scan_types_pandas(handle, delimiter, encoding)
     stream, wrapper = _csv_text_stream(handle, encoding)
     previous_limit = _csv_raise_field_limit()
     try:
-        reader_kwargs: dict = {}
-        if delimiter:
-            reader_kwargs["delimiter"] = delimiter
-        reader = csv.reader(stream, **reader_kwargs)
+        if delimiter is not None and len(delimiter) != 1:
+            reader = _csv_iter_multichar_rows(stream, delimiter)
+        else:
+            reader_kwargs: dict = {}
+            if delimiter:
+                reader_kwargs["delimiter"] = delimiter
+            reader = csv.reader(stream, **reader_kwargs)
         header = None
         for row in reader:
             if not row or all(cell == "" for cell in row):
@@ -1739,9 +1802,9 @@ def read_csv_preserving_decimals(
     The type scan walks the file as text and keeps only column kinds and
     decimal layout. Mid-flight cancel counts chunked ``pd.read_csv`` reads as
     load chunks (SPEC_RUN_CANCELLATION §7 2b). A scan that consumed those
-    reads, or that held the whole file as one frame, would either leave the
-    destination empty after cancel or keep a full-file DataFrame alive at the
-    first yield.
+    reads, including a multi-character delimiter scan, or that held the whole
+    file as one frame, would either leave the destination empty after cancel
+    or keep a full-file DataFrame alive at the first yield.
     """
     import pandas as pd
 

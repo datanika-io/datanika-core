@@ -576,3 +576,109 @@ def test_csv_integer_wider_than_int64_still_loads(tmp_path):
     finally:
         con.close()
     assert str(landed) == "9223372036854775808"
+
+
+def test_csv_duplicate_headers_reserve_later_suffix_names(tmp_path):
+    """A later original header such as ``amount.1`` must keep its pandas name.
+
+    On 9896c30 header ``amount,amount,amount.1`` was scanned as ``amount``,
+    ``amount.1``, ``amount.1.1``. pandas named ``amount``, ``amount.2``,
+    ``amount.1``. Load of ``5.50,6.50,7.50`` landed ``amount_2`` as VARCHAR
+    ``'6.50'``. Mixed row ``5.50,paid,7.50`` landed ``amount_1`` as VARCHAR
+    ``'7.50'``. Control ``amount,amount`` still landed both columns as
+    ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "pair",
+        "amounts.csv",
+        "amount,amount\n5.50,6.50\n",
+        "amounts",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+    assert _column_type(control_db, "amounts", "amount_1").upper().startswith("DECIMAL")
+
+    db_path = _load_csv(
+        tmp_path / "suffix",
+        "amounts.csv",
+        "amount,amount,amount.1\n5.50,6.50,7.50\n",
+        "amounts",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, amount_2, amount_1 FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(db_path, "amounts", "amount").upper().startswith("DECIMAL")
+    assert _column_type(db_path, "amounts", "amount_2").upper().startswith("DECIMAL")
+    assert _column_type(db_path, "amounts", "amount_1").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert Decimal(str(landed[1])) == Decimal("6.50")
+    assert Decimal(str(landed[2])) == Decimal("7.50")
+
+    mixed_db = _load_csv(
+        tmp_path / "mixed",
+        "amounts.csv",
+        "amount,amount,amount.1\n5.50,paid,7.50\n",
+        "amounts",
+    )
+    con = duckdb.connect(mixed_db, read_only=True)
+    try:
+        mixed = con.execute("SELECT amount, amount_2, amount_1 FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(mixed_db, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(mixed[0])) == Decimal("5.50")
+    assert mixed[1] == "paid"
+    assert _column_type(mixed_db, "amounts", "amount_1").upper().startswith("DECIMAL")
+    assert Decimal(str(mixed[2])) == Decimal("7.50")
+
+
+def test_csv_integer_beyond_python_digit_limit_still_loads(tmp_path):
+    """A digit string longer than Python's int conversion limit must still load.
+
+    On 9896c30 a 4301-digit integer beside ``paid`` raised ``ValueError`` in
+    the type scan and extract failed. Control 4300-digit integer beside
+    ``paid`` loaded as VARCHAR. Control ``9223372036854775808`` beside
+    ``paid`` still loaded as VARCHAR.
+    """
+    short_db = _load_csv(
+        tmp_path / "uint",
+        "ids.csv",
+        "id,note\n9223372036854775808,paid\n",
+        "ids",
+    )
+    con = duckdb.connect(short_db, read_only=True)
+    try:
+        short = con.execute("SELECT id, note FROM probe.ids").fetchone()
+    finally:
+        con.close()
+    assert str(short[0]) == "9223372036854775808"
+    assert short[1] == "paid"
+
+    limit_db = _load_csv(
+        tmp_path / "limit",
+        "ids.csv",
+        "id,note\n" + ("9" * 4300) + ",paid\n",
+        "ids",
+    )
+    con = duckdb.connect(limit_db, read_only=True)
+    try:
+        limited = con.execute("SELECT id, note FROM probe.ids").fetchone()
+    finally:
+        con.close()
+    assert str(limited[0]) == "9" * 4300
+    assert limited[1] == "paid"
+
+    db_path = _load_csv(
+        tmp_path / "over",
+        "ids.csv",
+        "id,note\n" + ("9" * 4301) + ",paid\n",
+        "ids",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT id, note FROM probe.ids").fetchone()
+    finally:
+        con.close()
+    assert str(landed[0]) == "9" * 4301
+    assert landed[1] == "paid"

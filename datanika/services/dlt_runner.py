@@ -1438,7 +1438,13 @@ def _csv_token_kind(text: str) -> str:
     if token.lower() in _CSV_BOOL:
         return "bool"
     if _CSV_INT.fullmatch(token):
-        value = int(token)
+        digits = token[1:] if token[:1] in "+-" else token
+        if len(digits) > 19:
+            return "text"
+        try:
+            value = int(token)
+        except ValueError:
+            return "text"
         if value < _CSV_INT64_MIN or value > _CSV_INT64_MAX:
             return "text"
         return "int"
@@ -1494,20 +1500,38 @@ def _csv_raise_field_limit() -> int:
 
 
 def _csv_pandas_headers(header: list[str]) -> list[str]:
-    """Name empty and duplicate header cells the way ``pd.read_csv`` does."""
+    """Name empty and duplicate header cells the way ``pd.read_csv`` does.
+
+    pandas 2.3.3 names empty cells ``Unnamed: N``, mangles named columns
+    before unnamed ones, and skips a suffix that collides with a later
+    original header such as ``amount.1``.
+    """
     names: list[str] = []
-    used: set[str] = set()
-    counts: dict[str, int] = {}
+    unnamed: list[int] = []
     for index, raw in enumerate(header):
         name = str(raw).lstrip("\ufeff")
         if name == "":
-            name = f"Unnamed: {index}"
-        base = name
-        while name in used:
-            counts[base] = counts.get(base, 0) + 1
-            name = f"{base}.{counts[base]}"
-        used.add(name)
-        names.append(name)
+            names.append(f"Unnamed: {index}")
+            unnamed.append(index)
+        else:
+            names.append(name)
+    counts: dict[str, int] = {}
+    unnamed_set = set(unnamed)
+    order = [i for i in range(len(names)) if i not in unnamed_set] + unnamed
+    for i in order:
+        col = names[i]
+        old_col = col
+        cur_count = counts.get(col, 0)
+        if cur_count > 0:
+            while cur_count > 0:
+                counts[old_col] = cur_count + 1
+                col = f"{old_col}.{cur_count}"
+                if col in names:
+                    cur_count += 1
+                else:
+                    cur_count = counts.get(col, 0)
+        names[i] = col
+        counts[col] = cur_count + 1
     return names
 
 

@@ -154,9 +154,15 @@ def _json_cell(value):
     Starlette ``JSONResponse`` uses ``json.dumps``. A warehouse ``Decimal``
     raises ``TypeError`` there. Stringify so ``Decimal('90.00')`` stays
     ``90.00`` on the wire; a float conversion would print the binary miss.
+    Lists and dicts stay JSON arrays and objects; nested Decimals inside
+    them are converted the same way.
     """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
+    if isinstance(value, dict):
+        return {str(key): _json_cell(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_cell(item) for item in value]
     return str(value)
 
 

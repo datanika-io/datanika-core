@@ -1508,17 +1508,18 @@ def _csv_record_token(
 
 
 def _csv_split_whitespace_line(line: str) -> list[str]:
-    """Split one line the way pandas 2.3.3 C engine does for separator ``\\s+``.
+    """Split one record the way pandas 2.3.3 C engine does for separator ``\\s+``.
 
     pandas keeps ``\\s+`` on the C engine, so a quoted field stays together and
     the quotes are stripped. A quote that does not start the field is literal.
-    ``line.split()`` would treat spaces inside quotes as separators.
+    A newline inside quotes stays in the field. ``line.split()`` would treat
+    spaces inside quotes as separators.
     """
     fields: list[str] = []
     index = 0
     length = len(line)
     while index < length:
-        while index < length and line[index].isspace():
+        while index < length and line[index] in " \t\f\v":
             index += 1
         if index >= length:
             break
@@ -1535,15 +1536,68 @@ def _csv_split_whitespace_line(line: str) -> list[str]:
                     break
                 chars.append(line[index])
                 index += 1
-            while index < length and not line[index].isspace():
+            while index < length and line[index] not in " \t\f\v\r\n":
                 chars.append(line[index])
                 index += 1
         else:
-            while index < length and not line[index].isspace():
+            while index < length and line[index] not in " \t\f\v\r\n":
                 chars.append(line[index])
                 index += 1
         fields.append("".join(chars))
     return fields
+
+
+def _csv_take_whitespace_record(pending: str) -> tuple[str | None, str]:
+    """Take one complete ``\\s+`` record, keeping newlines inside quotes."""
+    index = 0
+    length = len(pending)
+    at_field_start = True
+    in_quotes = False
+    while index < length:
+        char = pending[index]
+        if in_quotes:
+            if char == '"':
+                if index + 1 < length and pending[index + 1] == '"':
+                    index += 2
+                    continue
+                in_quotes = False
+                at_field_start = False
+            index += 1
+            continue
+        if char in "\r\n":
+            record = pending[:index]
+            index += 1
+            if char == "\r" and index < length and pending[index] == "\n":
+                index += 1
+            return record, pending[index:]
+        if char in " \t\f\v":
+            at_field_start = True
+            index += 1
+            continue
+        if char == '"' and at_field_start:
+            in_quotes = True
+            at_field_start = False
+            index += 1
+            continue
+        at_field_start = False
+        index += 1
+    return None, pending
+
+
+def _csv_iter_whitespace_rows(stream) -> Iterator[list[str]]:
+    """Yield ``\\s+`` rows, keeping a quoted field open across newlines."""
+    pending = ""
+    for raw in stream:
+        pending += raw
+        while True:
+            record, pending = _csv_take_whitespace_record(pending)
+            if record is None:
+                break
+            if record.strip() == "":
+                continue
+            yield _csv_split_whitespace_line(record)
+    if pending.strip() != "":
+        yield _csv_split_whitespace_line(pending)
 
 
 def _csv_split_pandas_line(line: str, sep: str) -> list[str]:
@@ -1562,13 +1616,16 @@ def _csv_split_pandas_line(line: str, sep: str) -> list[str]:
 def _csv_iter_multichar_rows(stream, sep: str) -> Iterator[list[str]]:
     """Yield CSV rows for a delimiter longer than one character.
 
-    ``csv.reader`` rejects that delimiter. pandas splits each line. ``\\s+``
-    stays on the C engine and keeps a quoted field together. Other
-    multi-character separators are regular expressions and ignore quoting.
-    This walk stays on the text stream and does not call ``pd.read_csv``, so
-    a mid-flight cancel that counts chunked pandas reads still sees the first
-    load chunk first.
+    ``csv.reader`` rejects that delimiter. ``\\s+`` stays on the C engine,
+    keeps a quoted field together, and keeps that field open across
+    newlines. Other multi-character separators are regular expressions,
+    ignore quoting, and split each physical line. This walk stays on the
+    text stream and does not call ``pd.read_csv``, so a mid-flight cancel
+    that counts chunked pandas reads still sees the first load chunk first.
     """
+    if sep == r"\s+":
+        yield from _csv_iter_whitespace_rows(stream)
+        return
     for raw in stream:
         line = raw.rstrip("\r\n")
         if line == "":
@@ -1647,8 +1704,9 @@ def _csv_scan_types(
     The scan walks the file as text. It does not call ``pd.read_csv``, so a
     mid-flight cancel that counts chunked pandas reads still sees the first
     load chunk before the second (SPEC_RUN_CANCELLATION §7 2b). A delimiter
-    longer than one character cannot go through ``csv.reader``; that scan
-    splits each line the way pandas does.
+    longer than one character cannot go through ``csv.reader``. ``\\s+``
+    keeps a quoted field open across newlines; other multi-character
+    separators split each line the way pandas does.
     """
     delimiter = _csv_scan_delimiter(sep)
     stream, wrapper = _csv_text_stream(handle, encoding)

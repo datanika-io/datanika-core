@@ -906,3 +906,56 @@ def test_csv_whitespace_delimiter_quoted_fields_follow_pandas(tmp_path):
     assert _column_type(quoted_header, "amounts", "order_amount").upper().startswith("DECIMAL")
     assert Decimal(str(landed[0])) == Decimal("5.50")
     assert landed[1] == "paid"
+
+
+def test_csv_whitespace_delimiter_quoted_newlines_follow_pandas(tmp_path):
+    r"""Delimiter ``\s+`` keeps a quoted field open across newlines.
+
+    On 741f918 the scan closed the quoted field at each physical line, so
+    ``amount`` landed as ``VARCHAR``. pandas 2.3.3 kept the quoted newline
+    inside one field. Control comma CSV with a quoted newline still landed
+    ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "comma",
+        "amounts.csv",
+        'amount,note\n5.50,"paid\nok"\n6.50,unpaid\n',
+        "amounts",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    quoted_note = _load_csv(
+        tmp_path / "quoted_note",
+        "amounts.csv",
+        'amount note\n5.50 "paid\nok"\n6.50 unpaid\n',
+        "amounts",
+        delimiter=r"\s+",
+    )
+    con = duckdb.connect(quoted_note, read_only=True)
+    try:
+        rows = con.execute("SELECT amount, note FROM probe.amounts ORDER BY amount").fetchall()
+    finally:
+        con.close()
+    assert _column_type(quoted_note, "amounts", "amount").upper().startswith("DECIMAL")
+    assert len(rows) == 2
+    assert Decimal(str(rows[0][0])) == Decimal("5.50")
+    assert Decimal(str(rows[1][0])) == Decimal("6.50")
+    note = str(rows[0][1]).replace("\r\n", "\n")
+    assert note == "paid\nok"
+    assert rows[1][1] == "unpaid"
+
+    quoted_decimal = _load_csv(
+        tmp_path / "quoted_decimal",
+        "amounts.csv",
+        'amount note\n"5.50\n" paid\n',
+        "amounts",
+        delimiter=r"\s+",
+    )
+    con = duckdb.connect(quoted_decimal, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(quoted_decimal, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0]).strip()) == Decimal("5.50")
+    assert landed[1] == "paid"

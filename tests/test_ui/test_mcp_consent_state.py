@@ -79,7 +79,9 @@ def _fake_state(params: dict | None = None, *, access_token: str = "jwt-token", 
         router=SimpleNamespace(page=SimpleNamespace(params=params or {})),
         _describe=McpConsentState._describe,
     )
-    state.get_state = AsyncMock(return_value=SimpleNamespace(access_token=access_token))
+    auth = SimpleNamespace(access_token=access_token)
+    auth._revalidate_session = lambda: bool(auth.access_token)
+    state.get_state = AsyncMock(return_value=auth)
     for key, value in overrides.items():
         setattr(state, key, value)
     return state
@@ -172,6 +174,18 @@ class TestLoginGate:
         assert state.is_loading is False
         client.assert_not_called()
 
+    async def test_load_consent_reads_the_account_stamp(self):
+        """A non-empty token is not enough if revalidation refuses the session."""
+        state = _fake_state(_params(), access_token="jwt-token")
+        auth = await state.get_state(None)
+        auth._revalidate_session = lambda: False
+
+        with patch.object(consent_module, "_http_client") as client:
+            target = _redirect_target(await McpConsentState.load_consent.fn(state))
+
+        assert target.startswith("/login?next=")
+        client.assert_not_called()
+
 
 class TestDeny:
     def test_returns_access_denied_with_state(self):
@@ -240,6 +254,22 @@ class TestAllowPreconditions:
         assert target.startswith("/login?next=")
         resumed = parse_qs(urlparse(target).query)["next"][0]
         assert parse_qs(urlparse(resumed).query)["client_id"] == ["mcp_test"]
+
+    async def test_allow_reads_the_account_stamp(self):
+        state = _fake_state(
+            _params(),
+            access_token="jwt-token",
+            verified_redirect_uri=_REDIRECT,
+            request_params=_params(),
+        )
+        auth = await state.get_state(None)
+        auth._revalidate_session = lambda: False
+
+        with patch.object(consent_module, "_http_client") as client:
+            target = await _only_redirect(McpConsentState.allow.fn(state))
+
+        assert target.startswith("/login?next=")
+        client.assert_not_called()
 
 
 class TestLeavesInTheSameTab:

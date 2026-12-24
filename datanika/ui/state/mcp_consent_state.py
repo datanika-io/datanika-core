@@ -175,11 +175,13 @@ class McpConsentState(rx.State):
         self.request_params = params
 
         auth = await self.get_state(AuthState)
-        if not auth.access_token:
+        if not auth.access_token or not auth._revalidate_session():
             # Come back here afterwards — the MCP client is still waiting on
             # this exact request, and it is not re-sendable from our side.
             # ``is_loading`` stays set so the spinner holds until the browser
             # navigates, rather than flashing a consent card with no app in it.
+            # ``/oauth/consent`` is outside ``check_auth``, so this page has to
+            # run the same session check every protected page already runs.
             return rx.redirect(f"/login?next={quote(consent_url(params), safe='')}")
 
         if any(not params.get(k) for k in _REQUIRED):
@@ -238,7 +240,7 @@ class McpConsentState(rx.State):
             return
 
         auth = await self.get_state(AuthState)
-        if not auth.access_token:
+        if not auth.access_token or not auth._revalidate_session():
             yield rx.redirect(f"/login?next={quote(consent_url(self.request_params), safe='')}")
             return
 

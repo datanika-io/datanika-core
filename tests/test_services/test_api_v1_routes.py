@@ -153,6 +153,7 @@ _PAID_SUM = (
     "FROM first_run_orders.orders WHERE status = 'paid'"
 )
 _AMOUNT_SAMPLE = "SELECT amount FROM first_run_orders.orders ORDER BY order_id LIMIT 3"
+_STRUCTURED_QUERY = "SELECT nums, rec, amounts, paid FROM shaped"
 
 
 def _seed_decimal_warehouse(path: Path) -> None:
@@ -171,6 +172,22 @@ def _seed_decimal_warehouse(path: Path) -> None:
         con.executemany(
             "INSERT INTO first_run_orders.orders VALUES (?, ?, ?)",
             rows,
+        )
+    finally:
+        con.close()
+
+
+def _seed_structured_warehouse(path: Path) -> None:
+    con = duckdb.connect(str(path))
+    try:
+        con.execute(
+            "CREATE TABLE shaped ("
+            "nums INTEGER[], rec STRUCT(a INTEGER, b VARCHAR), "
+            "amounts DECIMAL(4,2)[], paid STRUCT(total DECIMAL(4,2)))"
+        )
+        con.execute(
+            "INSERT INTO shaped VALUES ("
+            "[1, 2], {'a': 7, 'b': 'x'}, [19.99, 5.50], {'total': 90.00})"
         )
     finally:
         con.close()
@@ -524,6 +541,46 @@ class TestConnectionIntrospection:
             assert count.status_code == 200, count.text
             count_body = _handler_json(count)
             assert count_body["rows"] == [[8]]
+
+    def test_preview_and_query_keep_list_and_struct_json_shape(
+        self, client, fake_api_key, rate_limit_ok, tmp_path
+    ):
+        """LIST and STRUCT cells must stay JSON arrays and objects (core#1802).
+
+        Passing a cell through ``_to_json_safe`` is not this check. The live
+        handlers return ``JSONResponse({"columns": cols, "rows": rows})``.
+        """
+        db = tmp_path / "structured.duckdb"
+        _seed_structured_warehouse(db)
+        with _patch_auth(fake_api_key, rate_limit_ok):
+            conn_id = _create_duckdb_connection(client, db)
+
+            preview = client.post(
+                f"/api/v1/connections/{conn_id}/preview",
+                json={"table": "shaped", "limit": 1},
+                headers=_auth_headers(),
+            )
+            assert preview.status_code == 200, preview.text
+            preview_body = _handler_json(preview)
+            assert preview_body["columns"] == ["nums", "rec", "amounts", "paid"]
+            nums, rec, amounts, paid = preview_body["rows"][0]
+            assert nums == [1, 2]
+            assert rec == {"a": 7, "b": "x"}
+            assert [_printed_total(value) for value in amounts] == ["19.99", "5.50"]
+            _assert_contract_total(_printed_total(paid["total"]), surface="preview STRUCT total")
+
+            query = client.post(
+                f"/api/v1/connections/{conn_id}/query",
+                json={"query": _STRUCTURED_QUERY},
+                headers=_auth_headers(),
+            )
+            assert query.status_code == 200, query.text
+            query_body = _handler_json(query)
+            nums, rec, amounts, paid = query_body["rows"][0]
+            assert nums == [1, 2]
+            assert rec == {"a": 7, "b": "x"}
+            assert [_printed_total(value) for value in amounts] == ["19.99", "5.50"]
+            _assert_contract_total(_printed_total(paid["total"]), surface="query STRUCT total")
 
     def test_introspect_404_for_unknown_connection(self, client, fake_api_key, rate_limit_ok):
         with _patch_auth(fake_api_key, rate_limit_ok):

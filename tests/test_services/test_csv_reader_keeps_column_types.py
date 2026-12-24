@@ -92,6 +92,32 @@ def test_csv_boolean_column_lands_as_bool(tmp_path):
     assert [row[0] for row in rows] == [False, True]
 
 
+def test_csv_column_keeps_one_type_across_chunks(tmp_path):
+    """A decimal on row 1001 must not change the Arrow type of an int chunk.
+
+    ``read_csv_preserving_decimals`` yields one coerced frame per 1000 rows.
+    On 4b4a2e2d the first chunk is int64 and the second is decimal128, and
+    extract fails with ArrowInvalid.
+    """
+    rows = ["amount"] + ["10"] * 1000 + ["5.50"]
+    db_path = _load_csv(tmp_path, "amounts.csv", "\n".join(rows) + "\n", "amounts")
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute(
+            "SELECT count(*), min(amount), max(amount) FROM probe.amounts"
+        ).fetchone()
+        kinds = {
+            type(row[0]).__name__
+            for row in con.execute("SELECT amount FROM probe.amounts").fetchall()
+        }
+    finally:
+        con.close()
+    assert landed[0] == 1001
+    assert Decimal(str(landed[1])) == Decimal("5.50")
+    assert Decimal(str(landed[2])) == Decimal("10")
+    assert kinds <= {"Decimal"}
+
+
 def test_csv_text_keeps_surrounding_spaces(tmp_path):
     """The previous pandas reader kept surrounding spaces and whitespace-only cells."""
     db_path = _load_csv(

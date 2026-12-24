@@ -92,10 +92,14 @@ def _catalog_name_matches_loader_table(
     dataset_name: str,
 ) -> bool:
     loader = _dlt_identifier(loader_table)
-    catalog_loader = _dlt_identifier(
-        _loader_table_name(catalog_name, destination_type, dataset_name)
-    )
-    return catalog_loader == loader
+    raw_catalog = _loader_table_name(catalog_name, destination_type, dataset_name)
+    catalog_loader = _dlt_identifier(raw_catalog)
+    if catalog_loader == loader:
+        return True
+    # Nested JSON / JSONL / Parquet loads write child tables named
+    # ``<parent>__<path>``. dlt identifier normalization collapses ``__`` to
+    # ``_``, so the child check uses the destination name, not the normalized one.
+    return raw_catalog.lower().startswith(f"{loader}__")
 
 
 def _previous_upload_table(
@@ -119,6 +123,9 @@ def _previous_upload_table(
     names = sorted(
         {_loader_table_name(str(name), destination_type, dataset_name) for name in rows if name}
     )
+    parents = [name for name in names if "__" not in name and not name.startswith("_dlt")]
+    if len(parents) == 1:
+        return parents[0]
     if len(names) == 1:
         return names[0]
     return None

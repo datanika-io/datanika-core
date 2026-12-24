@@ -1376,6 +1376,9 @@ _CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
 _CSV_BOOL = {"true": True, "false": False}
 # Arrow decimal128 holds 38 digits. The process default Decimal context is 28.
 _CSV_DECIMAL_CONTEXT = Context(prec=38)
+_CSV_INT64_MIN = -(2**63)
+_CSV_INT64_MAX = 2**63 - 1
+_CSV_DECIMAL128_MAX_PRECISION = 38
 # pandas default NA tokens. The load still uses dtype=str, which turns these
 # into missing values; the scan must type the column from the remaining cells.
 _CSV_PANDAS_NA = frozenset(
@@ -1418,16 +1421,32 @@ def _csv_raw_text(value) -> str | None:
     return text if text != "" else None
 
 
+def _csv_decimal_fits_arrow(text: str) -> bool:
+    """True when the token fits Arrow decimal128 precision and scale."""
+    parsed = Decimal(text.strip())
+    if not parsed.is_finite():
+        return False
+    int_digits, scale = _csv_decimal_parts(text)
+    if scale > _CSV_DECIMAL128_MAX_PRECISION:
+        return False
+    return max(int_digits + scale, scale, 1) <= _CSV_DECIMAL128_MAX_PRECISION
+
+
 def _csv_token_kind(text: str) -> str:
     """Classify a cell for column typing. Surrounding spaces do not change the kind."""
     token = text.strip()
     if token.lower() in _CSV_BOOL:
         return "bool"
     if _CSV_INT.fullmatch(token):
+        value = int(token)
+        if value < _CSV_INT64_MIN or value > _CSV_INT64_MAX:
+            return "text"
         return "int"
     try:
-        Decimal(token)
+        parsed = Decimal(token)
     except InvalidOperation:
+        return "text"
+    if not parsed.is_finite() or not _csv_decimal_fits_arrow(token):
         return "text"
     return "decimal"
 
@@ -1475,12 +1494,19 @@ def _csv_raise_field_limit() -> int:
 
 
 def _csv_pandas_headers(header: list[str]) -> list[str]:
-    """Name empty header cells the way ``pd.read_csv`` does."""
+    """Name empty and duplicate header cells the way ``pd.read_csv`` does."""
     names: list[str] = []
+    used: set[str] = set()
+    counts: dict[str, int] = {}
     for index, raw in enumerate(header):
         name = str(raw).lstrip("\ufeff")
         if name == "":
             name = f"Unnamed: {index}"
+        base = name
+        while name in used:
+            counts[base] = counts.get(base, 0) + 1
+            name = f"{base}.{counts[base]}"
+        used.add(name)
         names.append(name)
     return names
 
@@ -1530,8 +1556,9 @@ def _csv_scan_types(
         for row in reader:
             if not row:
                 continue
+            offset = max(0, len(row) - len(columns))
             for index, column in enumerate(columns):
-                value = row[index] if index < len(row) else None
+                value = row[index + offset] if index + offset < len(row) else None
                 text = _csv_raw_text(value)
                 if _csv_scan_missing(text):
                     continue
@@ -1556,7 +1583,8 @@ def _csv_decimal_arrow_type(layout: tuple[int, int]):
     import pyarrow as pa
 
     int_digits, scale = layout
-    precision = min(38, max(1, int_digits + scale, scale))
+    scale = min(scale, _CSV_DECIMAL128_MAX_PRECISION)
+    precision = min(_CSV_DECIMAL128_MAX_PRECISION, max(1, int_digits + scale, scale))
     return pa.decimal128(precision, scale)
 
 

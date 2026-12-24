@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gc
 import io
+import time
 import weakref
 from decimal import Decimal
 from unittest.mock import patch
@@ -959,3 +960,43 @@ def test_csv_whitespace_delimiter_quoted_newlines_follow_pandas(tmp_path):
     assert _column_type(quoted_decimal, "amounts", "amount").upper().startswith("DECIMAL")
     assert Decimal(str(landed[0]).strip()) == Decimal("5.50")
     assert landed[1] == "paid"
+
+
+def test_csv_whitespace_scan_does_not_rescan_open_quoted_records():
+    r"""A long quoted ``\s+`` field must be scanned in linear time.
+
+    On ea67b44 the scan kept the unfinished record in ``pending`` and walked
+    it from the start after every new line. Doubling the line count then
+    took about four times as long.
+    """
+    lines = 8000
+    body = 'amount note\n5.50 "paid\n' + ("x\n" * lines) + 'ok"\n6.50 unpaid\n'
+    started = time.perf_counter()
+    kinds, _layouts = _csv_scan_types(io.BytesIO(body.encode("utf-8")), sep=r"\s+")
+    elapsed = time.perf_counter() - started
+    assert kinds["amount"] == {"decimal"}
+    assert elapsed < 1.5
+
+
+def test_csv_whitespace_unclosed_quote_fails_like_pandas(tmp_path):
+    r"""An unclosed ``\s+`` quote must fail the way pandas 2.3.3 does.
+
+    On ea67b44 the scan kept the rest of the file in one field and walked
+    that unfinished record again after every new line. pandas raised
+    ``ParserError`` ``EOF inside string``. The load must still fail with
+    that error, and the scan must not type the unfinished field.
+    """
+    body = 'amount note\n5.50 "paid\n' + ("x\n" * 2000) + "6.50 unpaid\n"
+    started = time.perf_counter()
+    with pytest.raises(pd.errors.ParserError, match="EOF inside string"):
+        _csv_scan_types(io.BytesIO(body.encode("utf-8")), sep=r"\s+")
+    assert time.perf_counter() - started < 1.5
+
+    with pytest.raises(Exception, match="EOF inside string"):
+        _load_csv(
+            tmp_path / "unclosed",
+            "amounts.csv",
+            body,
+            "amounts",
+            delimiter=r"\s+",
+        )

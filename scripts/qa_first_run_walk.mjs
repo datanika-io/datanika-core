@@ -144,34 +144,34 @@ async function runUpload(page, uploadName) {
   throw new Error("upload run did not finish: " + JSON.stringify(last));
 }
 
-async function previewOrders(page) {
+async function previewOrders(page, label) {
   await gotoApp(page, "/models");
   await page.waitForTimeout(3000);
-  notes.modelsText = (await page.locator("body").innerText()).slice(0, 4000);
+  notes[label + "_modelsText"] = (await page.locator("body").innerText()).slice(0, 4000);
   const ordersRow = page.getByRole("row").filter({ hasText: "orders" }).first();
   await ordersRow.waitFor({ timeout: 30000 });
-  notes.ordersRow = (await ordersRow.innerText()).replace(/\s+/g, " ");
+  notes[label + "_ordersRow"] = (await ordersRow.innerText()).replace(/\s+/g, " ");
   const view = ordersRow.getByRole("link").first();
   await view.click();
   await page.waitForTimeout(2000);
   const loadBtn = page.getByRole("button", { name: /Load first 100 rows/i });
   await loadBtn.waitFor({ timeout: 20000 });
   await loadBtn.click();
-  await page.waitForTimeout(4000);
+  await page.getByText(/Rows:\s*\d+/).waitFor({ timeout: 30000 });
   const body = await page.locator("body").innerText();
-  notes.modelDetailText = body.slice(0, 5000);
-  const rowCountMatch = body.match(/(\d+)\s+rows?/i);
+  notes[label + "_modelDetailText"] = body.slice(0, 5000);
+  const rowCountMatch = body.match(/Rows:\s*(\d+)/i);
   const table = page.getByRole("table").last();
   const dataRows = await table.locator("tbody tr").count();
-  notes.destinationPreviewRowCountUi = dataRows;
-  notes.destinationPreviewRowCountText = rowCountMatch ? rowCountMatch[0] : null;
-  const paidAmounts = ["19.99", "5.50", "42.00", "8.25", "11.10", "3.16"];
-  notes.paidAmountsPresent = {};
-  for (const amount of paidAmounts) {
-    notes.paidAmountsPresent[amount] = body.includes(amount);
-  }
-  await shot(page, "destination-preview.png");
-  return dataRows;
+  const amountCells = await table.locator("tbody tr td:nth-child(4)").allTextContents();
+  notes[label] = {
+    destinationPreviewRowCountUi: dataRows,
+    destinationPreviewRowCountText: rowCountMatch ? rowCountMatch[0] : null,
+    destinationPreviewRows: rowCountMatch ? Number(rowCountMatch[1]) : dataRows,
+    printedAmounts: amountCells.map((c) => c.trim()),
+  };
+  await shot(page, label + ".png");
+  return notes[label].destinationPreviewRows;
 }
 
 async function createPaidSales(page, destName) {
@@ -196,18 +196,23 @@ async function previewSql(page) {
 
 async function previewResult(page, label) {
   await gotoApp(page, "/transformations");
+  await page.getByRole("row").filter({ hasText: "paid_sales" }).waitFor({ timeout: 20000 });
   const row = page.getByRole("row").filter({ hasText: "paid_sales" });
   await row.getByRole("button", { name: "Preview Result" }).click();
-  const heading = page.getByRole("heading", { name: /Preview Result/i });
-  const complaint = page.getByText(/^(Compile failed:|Cannot preview:|Error:).*/);
-  await heading.or(complaint.first()).waitFor({ timeout: 180000 });
-  if (!(await heading.isVisible().catch(() => false))) {
-    throw new Error("preview failed: " + ((await complaint.first().textContent()) ?? ""));
-  }
   const table = page.getByRole("table").filter({
     has: page.getByRole("columnheader", { name: /paid_order_rows|paid_sales_total/i }),
   });
-  await table.waitFor({ timeout: 20000 });
+  const complaint = page.getByText(/Compile failed:|Cannot preview:/);
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    if (await table.isVisible().catch(() => false)) break;
+    if (await complaint.first().isVisible().catch(() => false)) {
+      throw new Error("preview failed: " + ((await complaint.first().textContent()) ?? ""));
+    }
+    await page.waitForTimeout(1000);
+  }
+  await table.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1500);
   const printed = (await table.innerText()).replace(/\s+/g, " ").trim();
   const cells = await table.locator("tbody tr").first().locator("td").allTextContents();
   notes[label] = {
@@ -221,8 +226,8 @@ async function previewResult(page, label) {
 }
 
 async function checklist(page, label) {
-  await gotoApp(page, "/dashboard");
-  await page.waitForTimeout(2500);
+  await gotoApp(page, "/");
+  await page.getByText("Get started with Datanika").waitFor({ timeout: 30000 });
   const body = await page.locator("body").innerText();
   const badge = body.match(/(\d+)\s*\/\s*5/);
   const steps = [
@@ -234,10 +239,16 @@ async function checklist(page, label) {
   ];
   const state = {};
   for (const step of steps) {
-    const line = body.split("\n").find((l) => l.includes(step)) || "";
+    const loc = page.getByText(step, { exact: true }).first();
+    const present = (await loc.count()) > 0;
+    let decoration = null;
+    if (present) {
+      decoration = await loc.evaluate((el) => getComputedStyle(el).textDecorationLine);
+    }
     state[step] = {
-      present: body.includes(step),
-      line: line.trim(),
+      present,
+      done: decoration === "line-through",
+      textDecorationLine: decoration,
     };
   }
   notes[label] = {
@@ -312,7 +323,7 @@ try {
   notes.firstLoad = firstLoad;
   if (firstLoad.status !== "success") throw new Error("first load status " + firstLoad.status);
 
-  const destRows = await previewOrders(page);
+  const destRows = await previewOrders(page, "destination_preview_first");
   notes.loaded_rows_ui = destRows;
 
   await createPaidSales(page, dest);
@@ -337,10 +348,11 @@ try {
       limit: 100,
     });
     notes.apiQueryCount = await api(key, "POST", `/api/v1/connections/${duck.id}/query`, {
-      sql: "select count(*) as n from first_run_orders.orders",
+      query: "select count(*) as n from first_run_orders.orders",
     });
     notes.apiQueryPaid = await api(key, "POST", `/api/v1/connections/${duck.id}/query`, {
-      sql: "select count(*) as paid_order_rows, sum(amount) as paid_sales_total from first_run_orders.orders where status = 'paid'",
+      query:
+        "select count(*) as paid_order_rows, sum(amount) as paid_sales_total from first_run_orders.orders where status = 'paid'",
     });
   }
 
@@ -366,7 +378,7 @@ try {
 
   const rerunLoad = await runUpload(page, upload);
   notes.rerunLoad = rerunLoad;
-  const destRows2 = await previewOrders(page);
+  const destRows2 = await previewOrders(page, "destination_preview_rerun");
   notes.rerun_loaded_rows_ui = destRows2;
   const secondPreview = await previewResult(page, "preview_rerun");
   notes.rerun_visible_total_printed = secondPreview.paid_sales_total_printed;
@@ -374,19 +386,32 @@ try {
 
   if (duck?.id) {
     notes.apiQueryCountRerun = await api(key, "POST", `/api/v1/connections/${duck.id}/query`, {
-      sql: "select count(*) as n from first_run_orders.orders",
+      query: "select count(*) as n from first_run_orders.orders",
     });
     notes.apiQueryPaidRerun = await api(key, "POST", `/api/v1/connections/${duck.id}/query`, {
-      sql: "select count(*) as paid_order_rows, sum(amount) as paid_sales_total from first_run_orders.orders where status = 'paid'",
+      query:
+        "select count(*) as paid_order_rows, sum(amount) as paid_sales_total from first_run_orders.orders where status = 'paid'",
     });
   }
   if (paid?.id) {
     const run2 = await api(key, "POST", `/api/v1/transformations/${paid.id}/run?wait=true`);
     notes.apiTransformationRerun = run2;
+    notes.apiPreviewRerun = await api(key, "POST", `/api/v1/transformations/${paid.id}/preview`);
   }
 
   await checklist(page, "checklist_after_rerun");
   notes.elapsed_ms = Date.now() - t0;
+  notes.contract = {
+    expected_loaded_rows: 8,
+    expected_paid_rows: 6,
+    expected_total: "90.00",
+    first_loaded_rows: notes.loaded_rows_ui,
+    first_paid_rows_printed: notes.visible_paid_rows_printed,
+    first_total_printed: notes.visible_total_printed,
+    rerun_loaded_rows: notes.rerun_loaded_rows_ui,
+    rerun_paid_rows_printed: notes.rerun_visible_paid_rows_printed,
+    rerun_total_printed: notes.rerun_visible_total_printed,
+  };
   notes.ok = true;
 } catch (err) {
   notes.ok = false;

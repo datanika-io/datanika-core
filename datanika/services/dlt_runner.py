@@ -1547,57 +1547,91 @@ def _csv_split_whitespace_line(line: str) -> list[str]:
     return fields
 
 
-def _csv_take_whitespace_record(pending: str) -> tuple[str | None, str]:
-    """Take one complete ``\\s+`` record, keeping newlines inside quotes."""
-    index = 0
-    length = len(pending)
-    at_field_start = True
+def _csv_iter_whitespace_rows(stream) -> Iterator[list[str]]:
+    """Yield ``\\s+`` rows, keeping a quoted field open across newlines.
+
+    Each character is visited once. An unfinished quoted record is not
+    concatenated and walked again after every new line. An unclosed quote
+    raises ``ParserError`` at EOF, matching pandas 2.3.3, instead of typing
+    the rest of the file as one field.
+    """
+    record_chars: list[str] = []
     in_quotes = False
-    while index < length:
-        char = pending[index]
+    at_field_start = True
+    pending_quote = False
+    pending_cr = False
+
+    def emit(record: str) -> list[str] | None:
+        if record.strip() == "":
+            return None
+        return _csv_split_whitespace_line(record)
+
+    def finish_record() -> list[str] | None:
+        nonlocal record_chars, at_field_start, in_quotes, pending_quote
+        record = "".join(record_chars)
+        record_chars = []
+        at_field_start = True
+        in_quotes = False
+        pending_quote = False
+        return emit(record)
+
+    def consume(char: str) -> list[str] | None:
+        nonlocal in_quotes, at_field_start, pending_quote, pending_cr
+        if pending_quote:
+            pending_quote = False
+            if char == '"':
+                record_chars.append('"')
+                record_chars.append('"')
+                return None
+            record_chars.append('"')
+            in_quotes = False
+            at_field_start = False
+        if pending_cr:
+            pending_cr = False
+            row = finish_record()
+            if char == "\n":
+                return row
+            nested = consume(char)
+            return row if nested is None else nested
         if in_quotes:
             if char == '"':
-                if index + 1 < length and pending[index + 1] == '"':
-                    index += 2
-                    continue
-                in_quotes = False
-                at_field_start = False
-            index += 1
-            continue
+                pending_quote = True
+                return None
+            record_chars.append(char)
+            return None
         if char in "\r\n":
-            record = pending[:index]
-            index += 1
-            if char == "\r" and index < length and pending[index] == "\n":
-                index += 1
-            return record, pending[index:]
+            if char == "\r":
+                pending_cr = True
+                return None
+            return finish_record()
+        record_chars.append(char)
         if char in " \t\f\v":
             at_field_start = True
-            index += 1
-            continue
+            return None
         if char == '"' and at_field_start:
             in_quotes = True
             at_field_start = False
-            index += 1
-            continue
+            return None
         at_field_start = False
-        index += 1
-    return None, pending
+        return None
 
-
-def _csv_iter_whitespace_rows(stream) -> Iterator[list[str]]:
-    """Yield ``\\s+`` rows, keeping a quoted field open across newlines."""
-    pending = ""
     for raw in stream:
-        pending += raw
-        while True:
-            record, pending = _csv_take_whitespace_record(pending)
-            if record is None:
-                break
-            if record.strip() == "":
-                continue
-            yield _csv_split_whitespace_line(record)
-    if pending.strip() != "":
-        yield _csv_split_whitespace_line(pending)
+        for char in raw:
+            row = consume(char)
+            if row is not None:
+                yield row
+    if pending_quote:
+        pending_quote = False
+        record_chars.append('"')
+        in_quotes = False
+    if in_quotes:
+        import pandas as pd
+
+        raise pd.errors.ParserError("EOF inside string starting at row 1")
+    if pending_cr or record_chars:
+        row = finish_record()
+        if row is not None:
+            yield row
 
 
 def _csv_split_pandas_line(line: str, sep: str) -> list[str]:

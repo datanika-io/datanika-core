@@ -181,11 +181,11 @@ async function createPaidSales(page, destName) {
   await pickNamed(page, "Select connection...", `${destName} (duckdb)`);
   await page.locator("#sql-editor").fill(SQL);
   await page.getByRole("button", { name: "Create Transformation" }).click();
-  await page.getByRole("row").filter({ hasText: "paid_sales" }).waitFor({ timeout: 20000 });
+  await page.getByRole("row").filter({ hasText: "firstrunduck (duckdb)" }).filter({ hasText: "paid_sales" }).first().waitFor({ timeout: 20000 });
 }
 
 async function previewSql(page) {
-  const row = page.getByRole("row").filter({ hasText: "paid_sales" });
+  const row = page.getByRole("row").filter({ hasText: "firstrunduck (duckdb)" }).filter({ hasText: "paid_sales" }).first();
   await row.getByRole("button", { name: "Preview SQL" }).click();
   await page.waitForTimeout(8000);
   const body = await page.locator("body").innerText();
@@ -196,8 +196,8 @@ async function previewSql(page) {
 
 async function previewResult(page, label) {
   await gotoApp(page, "/transformations");
-  await page.getByRole("row").filter({ hasText: "paid_sales" }).waitFor({ timeout: 20000 });
-  const row = page.getByRole("row").filter({ hasText: "paid_sales" });
+  const row = page.getByRole("row").filter({ hasText: "firstrunduck (duckdb)" }).filter({ hasText: "paid_sales" }).first();
+  await row.waitFor({ timeout: 20000 });
   await row.getByRole("button", { name: "Preview Result" }).click();
   const table = page.getByRole("table").filter({
     has: page.getByRole("columnheader", { name: /paid_order_rows|paid_sales_total/i }),

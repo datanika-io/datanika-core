@@ -131,3 +131,61 @@ def test_scoped_upsert_updates_a_null_connection_row_instead_of_duplicating(db_s
         )
     ).all()
     assert len(live) == 1
+
+
+def test_scoped_upsert_does_not_steal_another_uploads_null_connection_row(db_session):
+    """A later scoped upsert must not take a live upload's legacy catalog row.
+
+    On d3995e3 a scoped upsert adopts any live null-connection row and rewrites
+    ``origin_id``. The rightful upload then finds a stamped row owned elsewhere.
+    """
+    org = Organization(name="Acme", slug="acme-catalog-upsert-legacy-steal")
+    db_session.add(org)
+    db_session.flush()
+    destination = _destination(db_session, org.id, "warehouse")
+    svc = CatalogService()
+
+    legacy = svc.upsert_entry(
+        db_session,
+        org.id,
+        CatalogEntryType.SOURCE_TABLE,
+        NodeType.UPLOAD,
+        1,
+        "orders",
+        "analytics",
+        "analytics",
+    )
+    assert legacy.connection_id is None
+    assert legacy.origin_id == 1
+
+    svc.upsert_entry(
+        db_session,
+        org.id,
+        CatalogEntryType.SOURCE_TABLE,
+        NodeType.UPLOAD,
+        2,
+        "orders",
+        "analytics",
+        "analytics",
+        connection_id=destination.id,
+    )
+    db_session.refresh(legacy)
+    assert legacy.origin_id == 1, (
+        f"scoped upsert reassigned the legacy orders row from upload 1 to {legacy.origin_id}"
+    )
+    assert legacy.connection_id is None
+
+    reclaimed = svc.upsert_entry(
+        db_session,
+        org.id,
+        CatalogEntryType.SOURCE_TABLE,
+        NodeType.UPLOAD,
+        1,
+        "orders",
+        "analytics",
+        "analytics",
+        connection_id=destination.id,
+    )
+    assert reclaimed.id == legacy.id
+    assert reclaimed.origin_id == 1
+    assert reclaimed.connection_id == destination.id

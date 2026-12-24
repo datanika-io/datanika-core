@@ -1402,14 +1402,80 @@ def _csv_token_kind(text: str) -> str:
     return "decimal"
 
 
-def _coerce_csv_column(values: list) -> list:
+def _csv_decimal_parts(text: str) -> tuple[int, int]:
+    """Return integer digits and scale of one numeric token."""
+    tup = Decimal(text.strip()).as_tuple()
+    if not isinstance(tup.exponent, int):
+        return 38, 18
+    digits = len(tup.digits)
+    if tup.exponent >= 0:
+        return digits + tup.exponent, 0
+    scale = -tup.exponent
+    return max(digits - scale, 0), scale
+
+
+def _csv_column_scan(frame) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
+    """Collect token kinds and decimal layout for each column of one text chunk."""
+    kinds: dict[str, set[str]] = {}
+    decimals: dict[str, tuple[int, int]] = {}
+    for column in frame.columns:
+        raws = [_csv_raw_text(value) for value in frame[column].tolist()]
+        present = [text for text in raws if text is not None]
+        kinds[str(column)] = {_csv_token_kind(text) for text in present}
+        int_digits = 1
+        scale = 0
+        for text in present:
+            if _csv_token_kind(text) not in {"int", "decimal"}:
+                continue
+            value_digits, value_scale = _csv_decimal_parts(text)
+            int_digits = max(int_digits, value_digits)
+            scale = max(scale, value_scale)
+        decimals[str(column)] = (int_digits, scale)
+    return kinds, decimals
+
+
+def _merge_csv_column_kinds(
+    left: dict[str, set[str]], right: dict[str, set[str]]
+) -> dict[str, set[str]]:
+    merged = {column: set(kinds) for column, kinds in left.items()}
+    for column, kinds in right.items():
+        merged[column] = merged.get(column, set()) | kinds
+    return merged
+
+
+def _merge_csv_decimal_layout(
+    left: dict[str, tuple[int, int]], right: dict[str, tuple[int, int]]
+) -> dict[str, tuple[int, int]]:
+    merged = dict(left)
+    for column, (int_digits, scale) in right.items():
+        prev_digits, prev_scale = merged.get(column, (1, 0))
+        merged[column] = (max(prev_digits, int_digits), max(prev_scale, scale))
+    return merged
+
+
+def _csv_decimal_arrow_type(layout: tuple[int, int]):
+    import pyarrow as pa
+
+    int_digits, scale = layout
+    precision = min(38, max(1, int_digits + scale, scale))
+    return pa.decimal128(precision, scale)
+
+
+def _coerce_csv_column(
+    values: list,
+    kinds: set[str] | None = None,
+    decimal_layout: tuple[int, int] | None = None,
+) -> list:
     """Coerce one CSV column to a single Arrow-safe type.
 
     A column of ``10`` and ``5.50`` is all Decimal. A number beside text stays
     text. ``true``/``false`` become bool. Non-numeric text keeps its spaces.
+    ``kinds`` is the file-wide set when the reader has already scanned every
+    chunk; otherwise the kinds are taken from ``values``.
     """
     raws = [_csv_raw_text(value) for value in values]
-    kinds = {_csv_token_kind(text) for text in raws if text is not None}
+    if kinds is None:
+        kinds = {_csv_token_kind(text) for text in raws if text is not None}
     if not kinds or "text" in kinds:
         return raws
     if kinds <= {"bool"}:
@@ -1417,15 +1483,36 @@ def _coerce_csv_column(values: list) -> list:
     if kinds <= {"int"}:
         return [None if text is None else int(text.strip()) for text in raws]
     if kinds <= {"int", "decimal"}:
-        return [None if text is None else Decimal(text.strip()) for text in raws]
+        scale = 0 if decimal_layout is None else decimal_layout[1]
+        quantum = Decimal(1).scaleb(-scale)
+        return [None if text is None else Decimal(text.strip()).quantize(quantum) for text in raws]
     return raws
 
 
-def _coerce_csv_frame(frame):
+def _coerce_csv_frame(
+    frame,
+    column_kinds: dict[str, set[str]] | None = None,
+    decimal_layouts: dict[str, tuple[int, int]] | None = None,
+):
     """Keep CSV decimal text as Decimal so a money column is not a binary float."""
+    import pandas as pd
+
     out = frame.copy()
     for column in out.columns:
-        out[column] = _coerce_csv_column(out[column].tolist())
+        kinds = None if column_kinds is None else column_kinds.get(str(column), set())
+        layout = None if decimal_layouts is None else decimal_layouts.get(str(column))
+        coerced = _coerce_csv_column(out[column].tolist(), kinds, layout)
+        if (
+            kinds is not None
+            and layout is not None
+            and kinds
+            and "text" not in kinds
+            and kinds <= {"int", "decimal"}
+            and "decimal" in kinds
+        ):
+            out[column] = pd.array(coerced, dtype=pd.ArrowDtype(_csv_decimal_arrow_type(layout)))
+        else:
+            out[column] = coerced
     return out
 
 
@@ -1441,8 +1528,8 @@ def read_csv_preserving_decimals(
     pandas infers ``5.50`` as float64. DuckDB then stores DOUBLE, and
     ``sum(amount)`` for the first-run fixture prints ``89.99999999999999``
     instead of ``90.00`` (core#1800). The file is read as text, each column is
-    coerced to one type, and each chunk is yielded as a DataFrame so dlt keeps
-    the scale the file wrote.
+    coerced to one type across every chunk, and each chunk is yielded as a
+    DataFrame so dlt keeps the scale the file wrote.
     """
     import pandas as pd
 
@@ -1452,9 +1539,16 @@ def read_csv_preserving_decimals(
     if encoding:
         pandas_kwargs["encoding"] = encoding
     for file_obj in items:
+        column_kinds: dict[str, set[str]] = {}
+        decimal_layouts: dict[str, tuple[int, int]] = {}
         with file_obj.open() as handle:
             for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
-                yield _coerce_csv_frame(chunk)
+                chunk_kinds, chunk_decimals = _csv_column_scan(chunk)
+                column_kinds = _merge_csv_column_kinds(column_kinds, chunk_kinds)
+                decimal_layouts = _merge_csv_decimal_layout(decimal_layouts, chunk_decimals)
+        with file_obj.open() as handle:
+            for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
+                yield _coerce_csv_frame(chunk, column_kinds, decimal_layouts)
 
 
 def _build_format_reader(file_format: str, dlt_config: dict):

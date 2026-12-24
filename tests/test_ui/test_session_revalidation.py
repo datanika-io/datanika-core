@@ -26,6 +26,7 @@ Driven with a stand-in ``self`` carrying the real field defaults, following the
 ``if not self.access_token`` is never taken and the test measures nothing.
 """
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -119,7 +120,7 @@ class _SessionCtx:
 
 
 class TestTheHappyPathIsFree:
-    def test_a_live_access_token_minted_after_the_last_credential_update_is_accepted(
+    def test_a_live_access_token_is_accepted_when_the_account_stamp_is_unchanged(
         self, auth, db_session, user
     ):
         u, org = user
@@ -208,17 +209,9 @@ class TestExpiryIsEnforced:
         )
 
 
-class TestPasswordChangeEndsOtherSessions:
-    def test_a_live_access_token_minted_before_a_credential_update_is_refused(
-        self, auth, db_session, user
-    ):
-        """A still-unexpired access token must not outlive the credential update.
-
-        The refresh-token check never runs while the access token is live, so
-        another session keeps working until that token ages out unless
-        revalidation compares the access token's ``iat`` with
-        ``users.password_changed_at``.
-        """
+class TestSessionCheckAfterAccountUpdate:
+    def test_revalidation_reads_the_account_stamp(self, auth, db_session, user):
+        """A live access token is checked against the stored account stamp."""
         u, org = user
         st = _state(
             access_token=auth.create_access_token(u.id, org.id),
@@ -235,25 +228,36 @@ class TestPasswordChangeEndsOtherSessions:
         ):
             assert st._revalidate_session() is False
 
-    def test_a_live_access_token_minted_before_a_password_reset_is_refused(
-        self, auth, db_session, user
-    ):
-        """Reset writes the same ``password_changed_at`` column as a change."""
+    def test_reset_write_is_read_on_revalidation(self, auth, db_session, user):
+        """``consume_token`` is the write this assertion depends on.
+
+        The stamp is left as the reset wrote it. Overwriting
+        ``password_changed_at`` afterwards would let the test pass even if
+        reset never touched the column.
+        """
         from datanika.services.password_reset_service import PasswordResetService
 
         u, org = user
+        access = auth.create_access_token(u.id, org.id)
+        payload = auth.decode_token(access, expected_type="access")
         st = _state(
-            access_token=auth.create_access_token(u.id, org.id),
+            access_token=access,
             refresh_token=auth.create_refresh_token(u.id),
             current_user=_user_info(u),
             current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
         )
+        while int(datetime.now(UTC).timestamp()) <= int(payload["iat"]):
+            time.sleep(0.05)
         reset = PasswordResetService(UserService(auth))
         token = reset.request_reset(db_session, "alice@example.com")
         assert reset.consume_token(db_session, token, "a brand new password") is not None
         db_session.flush()
-        u.password_changed_at = datetime.now(UTC) + timedelta(seconds=2)
-        db_session.flush()
+        db_session.refresh(u)
+        stamped = u.password_changed_at
+        assert stamped is not None
+        if stamped.tzinfo is None:
+            stamped = stamped.replace(tzinfo=UTC)
+        assert int(payload["iat"]) < int(stamped.replace(microsecond=0).timestamp())
 
         with (
             patch.object(auth_state_module.settings, "secret_key", SECRET),

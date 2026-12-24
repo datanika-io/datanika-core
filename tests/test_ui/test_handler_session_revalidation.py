@@ -248,9 +248,7 @@ class TestRenewalIsSilentHereToo:
         assert a.session_expired is False
 
     @pytest.mark.asyncio
-    async def test_a_live_access_token_minted_before_a_credential_update_is_refused(
-        self, auth, db_session, user
-    ):
+    async def test_handler_guard_reads_the_account_stamp(self, auth, db_session, user):
         """A tab that never navigates still hits this guard on the next mutation."""
         u, org = user
         a = _signed_in(auth, u, org)

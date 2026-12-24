@@ -1,11 +1,12 @@
 """Upload execution Celery tasks."""
 
+import csv
 import logging
 import os
 import traceback
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from sqlalchemy import select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from datanika.errors import UserFacingError
@@ -50,6 +51,94 @@ _GLOB_LITERAL = str.maketrans({"*": "[*]", "?": "[?]", "[": "[[]"})
 def _literal_file_glob(filename: str) -> str:
     """A glob that matches this filename and no other name."""
     return PurePosixPath(filename).name.translate(_GLOB_LITERAL)
+
+
+_DLT_INTERNAL_COLUMN_PREFIX = "_dlt"
+
+
+def _user_tables_in_schema(destination_config: dict, destination_type, schema: str) -> list[str]:
+    """User tables already in ``schema``, excluding dlt internals.
+
+    A missing schema is an empty list: the first load has nowhere to reuse.
+    """
+    engine = None
+    try:
+        engine = create_engine(_build_sa_url(destination_config, destination_type))
+        names = inspect(engine).get_table_names(schema=schema)
+    except Exception:
+        logger.info("Could not list tables in destination schema %s", schema, exc_info=True)
+        return []
+    finally:
+        if engine is not None:
+            engine.dispose()
+    return [name for name in names if not str(name).startswith(_DLT_INTERNAL_COLUMN_PREFIX)]
+
+
+def resolve_uploaded_file_table_name(
+    *,
+    configured_table_name: str | None,
+    original_name: str,
+    existing_tables: list[str],
+) -> str | None:
+    """Table an uploaded file writes to.
+
+    An explicit ``table_name`` wins. A replacement upload keeps the table
+    already in the destination schema when that schema holds exactly one
+    user table, so a new filename does not leave the model's source behind
+    (core#1796). Otherwise the file stem names the table (core#492).
+    """
+    if configured_table_name:
+        return str(configured_table_name)
+    if len(existing_tables) == 1:
+        return existing_tables[0]
+    stem = PurePosixPath(original_name).stem
+    return stem or None
+
+
+def _csv_header_columns(extracted_dir: str, file_glob: str) -> list[str]:
+    path = Path(extracted_dir) / Path(file_glob).name
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, [])
+    return [name.strip() for name in header if name.strip()]
+
+
+def drop_replaced_file_columns(
+    destination_config: dict,
+    destination_type,
+    schema: str,
+    table: str,
+    incoming_columns: list[str],
+) -> list[str]:
+    """Drop destination columns the replacement file no longer has.
+
+    dlt ``replace`` adds the new column and leaves the old one filled with
+    NULL, so ``sum(old)`` still succeeds. Dropping the missing column makes
+    the old model fail instead (core#1796).
+    """
+    incoming = {name.lower() for name in incoming_columns}
+    engine = create_engine(_build_sa_url(destination_config, destination_type))
+    dropped: list[str] = []
+    try:
+        inspector = inspect(engine)
+        existing = [col["name"] for col in inspector.get_columns(table, schema=schema)]
+        preparer = engine.dialect.identifier_preparer
+        qualified = (
+            f"{preparer.quote_schema(schema)}.{preparer.quote(table)}"
+            if schema
+            else preparer.quote(table)
+        )
+        with engine.begin() as conn:
+            for column in existing:
+                if column.lower().startswith(_DLT_INTERNAL_COLUMN_PREFIX):
+                    continue
+                if column.lower() in incoming:
+                    continue
+                conn.execute(text(f"ALTER TABLE {qualified} DROP COLUMN {preparer.quote(column)}"))
+                dropped.append(column)
+    finally:
+        engine.dispose()
+    return dropped
 
 
 def file_glob_for_uploaded_file(
@@ -324,7 +413,10 @@ def run_upload(
                     # the only layer that knows the original name — the runner
                     # sees a hash-named extract dir and a `*.csv` glob, so
                     # without this the advertised onboarding run lands in a
-                    # table called `csv` (core#492).
+                    # table called `csv` (core#492). A later replacement keeps
+                    # that table: a new filename must not leave the model's
+                    # source behind (core#1796). The reuse itself waits until
+                    # the destination schema is known, below.
                     if not dlt_config.get("table_name"):
                         stem = PurePosixPath(uploaded_file.original_name).stem
                         if stem:
@@ -358,6 +450,22 @@ def run_upload(
                 dataset_name = destination_dataset_name(
                     dst_conn.connection_type.value, dst_config
                 ) or to_dataset_name(upload.name)
+                if uploaded_file:
+                    existing_tables = _user_tables_in_schema(
+                        dst_config, dst_conn.connection_type, dataset_name
+                    )
+                    resolved = resolve_uploaded_file_table_name(
+                        configured_table_name=upload.dlt_config.get("table_name"),
+                        original_name=uploaded_file.original_name,
+                        existing_tables=existing_tables,
+                    )
+                    if resolved:
+                        dlt_config["table_name"] = resolved
+                        if upload.dlt_config.get("table_name") != resolved:
+                            upload.dlt_config = {
+                                **(upload.dlt_config or {}),
+                                "table_name": resolved,
+                            }
                 # core#1404. An incremental upload's runs share one pipeline name, the cursor's
                 # identity, because dlt restores a cursor from the destination by name. Each run
                 # still gets its own working directory, `pipeline_<run>_run_<run>`, which the
@@ -392,6 +500,21 @@ def run_upload(
                 logs = str(result["load_info"])
                 # ETL bytes_processed from LoadInfo file sizes (spec §5.5)
                 bytes_processed = _extract_bytes_from_load_info(result.get("load_info"))
+                if (
+                    uploaded_file
+                    and extracted_dir
+                    and src_conn.connection_type.value == "csv"
+                    and dlt_config.get("table_name")
+                    and dlt_config.get("file_glob")
+                ):
+                    incoming = _csv_header_columns(extracted_dir, dlt_config["file_glob"])
+                    drop_replaced_file_columns(
+                        dst_config,
+                        dst_conn.connection_type,
+                        dataset_name,
+                        dlt_config["table_name"],
+                        incoming,
+                    )
             finally:
                 if extracted_dir and uploaded_file:
                     file_svc.cleanup_extracted(uploaded_file)

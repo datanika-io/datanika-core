@@ -57,6 +57,8 @@ The walker reads the names from Models after the first successful load. If the n
 
 The dbt source name written after a successful upload is that dataset name. The model SQL uses `{{ source('first_run_orders', 'orders') }}` until Models shows otherwise.
 
+Replacing the uploaded CSV keeps that same destination table, even when the new file has a different name. Columns the new file no longer has are dropped from the table, so a model that still reads the old column fails instead of returning a null total. A green upload row is not that check.
+
 ## 3. The walk
 
 Record, for the later clean-host check: required steps, elapsed time, first error, visible result. One timed run is a record, not a speed claim.

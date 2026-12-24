@@ -7,14 +7,14 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Iterator
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
 import dlt
 from dlt.common import json as dlt_json
 from dlt.extract.items_transform import BaseItemTransform, ItemTransform
 from dlt.extract.utils import wrap_iterator
-from dlt.sources.filesystem import filesystem, read_csv, read_parquet
+from dlt.sources.filesystem import filesystem, read_parquet
 from dlt.sources.rest_api import rest_api_source
 from dlt.sources.sql_database import sql_database, sql_table
 from sqlalchemy.exc import InvalidRequestError
@@ -1369,18 +1369,84 @@ def connection_offers_delimiter(connection_type: str) -> bool:
     return connection_type in SUPPORTED_FILE_TYPES
 
 
+_CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
+
+
+def _csv_cell_text(value) -> str | None:
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return text or None
+
+
+def _coerce_csv_cell(value):
+    """Turn one CSV text cell into int or Decimal when the text is numeric."""
+    text = _csv_cell_text(value)
+    if text is None:
+        return None
+    if _CSV_INT.fullmatch(text):
+        return int(text)
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return value if not isinstance(value, str) else text
+
+
+def _coerce_csv_frame(frame):
+    """Keep CSV decimal text as Decimal so a money column is not a binary float."""
+    out = frame.copy()
+    for column in out.columns:
+        out[column] = [_coerce_csv_cell(value) for value in out[column].tolist()]
+    return out
+
+
+@dlt.transformer(name="_read_csv")
+def read_csv_preserving_decimals(
+    items,
+    sep: str | None = None,
+    encoding: str | None = None,
+    chunksize: int = 1000,
+):
+    """Read CSV rows without turning decimal text into binary floats.
+
+    pandas infers ``5.50`` as float64. DuckDB then stores DOUBLE, and
+    ``sum(amount)`` for the first-run fixture prints ``89.99999999999999``
+    instead of ``90.00`` (core#1800). The file is read as text, numeric cells
+    become ``int`` or ``Decimal``, and each chunk is yielded as a DataFrame so
+    dlt keeps the scale the file wrote.
+    """
+    import pandas as pd
+
+    pandas_kwargs: dict = {"dtype": str}
+    if sep:
+        pandas_kwargs["sep"] = sep
+    if encoding:
+        pandas_kwargs["encoding"] = encoding
+    for file_obj in items:
+        with file_obj.open() as handle:
+            for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
+                yield _coerce_csv_frame(chunk)
+
+
 def _build_format_reader(file_format: str, dlt_config: dict):
     """Build the transformer for a resolved format, with its format options."""
     if file_format in FORMATS_WITH_DELIMITER:
-        # `read_csv` forwards **pandas_kwargs, so the CSV knobs are pandas'.
-        # Only forwarded when set — pandas already infers the header row and
-        # column types, and an unrequested override is a silent wrong answer.
-        pandas_kwargs = {}
+        # Delimiter and encoding are forwarded only when set — an unrequested
+        # override is a silent wrong answer. The reader always parses as text
+        # so decimal columns keep their scale (core#1800).
+        reader_kwargs: dict = {}
         if dlt_config.get("delimiter"):
-            pandas_kwargs["sep"] = dlt_config["delimiter"]
+            reader_kwargs["sep"] = dlt_config["delimiter"]
         if dlt_config.get("encoding"):
-            pandas_kwargs["encoding"] = dlt_config["encoding"]
-        return read_csv(**pandas_kwargs)
+            reader_kwargs["encoding"] = dlt_config["encoding"]
+        return read_csv_preserving_decimals(**reader_kwargs)
 
     if file_format == "parquet":
         return read_parquet()

@@ -6,7 +6,7 @@ import traceback
 from pathlib import Path, PurePosixPath
 
 import pandas as pd
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, or_, select, text
 from sqlalchemy.orm import Session
 
 from datanika.errors import UserFacingError
@@ -306,7 +306,10 @@ def _sync_catalog_after_upload(
             CatalogEntry.org_id == org_id,
             CatalogEntry.dataset_name == dataset_name,
             CatalogEntry.schema_name == schema_name,
-            CatalogEntry.connection_id == dst_conn.id,
+            or_(
+                CatalogEntry.connection_id == dst_conn.id,
+                CatalogEntry.connection_id.is_(None),
+            ),
             CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
             CatalogEntry.deleted_at.is_(None),
             CatalogEntry.origin_id != upload.id,
@@ -314,6 +317,10 @@ def _sync_catalog_after_upload(
     ):
         if entry.origin_type == NodeType.UPLOAD and entry.origin_id not in live_upload_ids:
             continue
+        if entry.connection_id is None:
+            owner = session.get(Upload, entry.origin_id)
+            if owner is not None and owner.destination_connection_id != dst_conn.id:
+                continue
         owned_elsewhere.add(entry.table_name)
     tables = [tbl for tbl in tables if tbl["table_name"] not in owned_elsewhere]
 

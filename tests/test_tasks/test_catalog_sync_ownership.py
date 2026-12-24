@@ -212,3 +212,41 @@ def test_same_table_name_on_another_destination_is_still_catalogued(upload_env):
     )
     assert catalogued, "same-named table on another destination was not catalogued"
     assert catalogued[0].origin_id == other.id
+
+
+def test_sync_does_not_steal_another_uploads_legacy_null_connection_row(upload_env):
+    """A later sync must leave a live upload's legacy null-connection row alone.
+
+    Catalog sync on d3995e3 skips only rows stamped with this destination, so a
+    later upload adopts the legacy row. The owner then skips the stamped row.
+    """
+    _run_first(upload_env)
+    owned = _orders_owner(upload_env)
+    owned.connection_id = None
+    upload_env["session"].flush()
+
+    other = Upload(
+        org_id=upload_env["org"].id,
+        name="Later Orders",
+        source_connection_id=upload_env["source"].id,
+        destination_connection_id=upload_env["destination"].id,
+        dlt_config={"table_name": "orders"},
+        status=UploadStatus.DRAFT,
+    )
+    upload_env["session"].add(other)
+    upload_env["session"].flush()
+
+    _sync(upload_env, other, upload_env["destination"])
+
+    owned = _orders_owner(upload_env)
+    assert owned.origin_id == upload_env["upload"].id, (
+        f"later sync reassigned legacy orders from upload "
+        f"{upload_env['upload'].id} to {owned.origin_id}"
+    )
+
+    _sync(upload_env, upload_env["upload"], upload_env["destination"])
+    owned = _orders_owner(upload_env)
+    assert owned.origin_id == upload_env["upload"].id, (
+        f"owner upload {upload_env['upload'].id} did not keep orders after re-sync; "
+        f"origin is {owned.origin_id}"
+    )

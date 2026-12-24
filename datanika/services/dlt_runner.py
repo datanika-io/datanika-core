@@ -1,7 +1,9 @@
 """DltRunnerService — builds dlt pipeline/source/destination and executes pipelines."""
 
+import csv
 import datetime
 import inspect
+import io
 import logging
 import os
 import re
@@ -1416,24 +1418,60 @@ def _csv_decimal_parts(text: str) -> tuple[int, int]:
     return max(digits - scale, 0), scale
 
 
-def _csv_column_scan(frame) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
-    """Collect token kinds and decimal layout for each column of one text chunk."""
-    kinds: dict[str, set[str]] = {}
-    decimals: dict[str, tuple[int, int]] = {}
-    for column in frame.columns:
-        raws = [_csv_raw_text(value) for value in frame[column].tolist()]
-        present = [text for text in raws if text is not None]
-        kinds[str(column)] = {_csv_token_kind(text) for text in present}
-        int_digits = 1
-        scale = 0
-        for text in present:
-            if _csv_token_kind(text) not in {"int", "decimal"}:
+def _csv_text_stream(handle, encoding: str | None):
+    """Return a text stream for ``csv.reader``. Detach so the caller still owns ``handle``."""
+    if isinstance(handle, io.TextIOBase):
+        return handle, None
+    wrapper = io.TextIOWrapper(handle, encoding=encoding or "utf-8", newline="")
+    return wrapper, wrapper
+
+
+def _csv_scan_types(
+    handle,
+    sep: str | None = None,
+    encoding: str | None = None,
+) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
+    """Collect file-wide token kinds and decimal layout without holding every row.
+
+    The scan walks the file as text. It does not call ``pd.read_csv``, so a
+    mid-flight cancel that counts chunked pandas reads still sees the first
+    load chunk before the second (SPEC_RUN_CANCELLATION §7 2b).
+    """
+    stream, wrapper = _csv_text_stream(handle, encoding)
+    try:
+        reader_kwargs: dict = {}
+        if sep:
+            reader_kwargs["delimiter"] = sep
+        reader = csv.reader(stream, **reader_kwargs)
+        try:
+            header = next(reader)
+        except StopIteration:
+            return {}, {}
+        columns = [str(name) for name in header]
+        kinds: dict[str, set[str]] = {column: set() for column in columns}
+        decimals: dict[str, tuple[int, int]] = {column: (1, 0) for column in columns}
+        for row in reader:
+            if not row:
                 continue
-            value_digits, value_scale = _csv_decimal_parts(text)
-            int_digits = max(int_digits, value_digits)
-            scale = max(scale, value_scale)
-        decimals[str(column)] = (int_digits, scale)
-    return kinds, decimals
+            for index, column in enumerate(columns):
+                value = row[index] if index < len(row) else None
+                text = _csv_raw_text(value)
+                if text is None:
+                    continue
+                kind = _csv_token_kind(text)
+                kinds[column].add(kind)
+                if kind not in {"int", "decimal"}:
+                    continue
+                value_digits, value_scale = _csv_decimal_parts(text)
+                prev_digits, prev_scale = decimals[column]
+                decimals[column] = (
+                    max(prev_digits, value_digits),
+                    max(prev_scale, value_scale),
+                )
+        return kinds, decimals
+    finally:
+        if wrapper is not None:
+            wrapper.detach()
 
 
 def _csv_decimal_arrow_type(layout: tuple[int, int]):
@@ -1519,10 +1557,12 @@ def read_csv_preserving_decimals(
     coerced to one type across the whole file, and each load chunk is yielded
     as a DataFrame so dlt keeps the scale the file wrote.
 
-    The type scan is one unchunked read. Mid-flight cancel counts chunked
-    reads as load chunks (SPEC_RUN_CANCELLATION §7 2b). A chunked scan would
-    consume those reads before the first load chunk is yielded, and a cancel
-    after the first chunk would leave the destination empty.
+    The type scan walks the file as text and keeps only column kinds and
+    decimal layout. Mid-flight cancel counts chunked ``pd.read_csv`` reads as
+    load chunks (SPEC_RUN_CANCELLATION §7 2b). A scan that consumed those
+    reads, or that held the whole file as one frame, would either leave the
+    destination empty after cancel or keep a full-file DataFrame alive at the
+    first yield.
     """
     import pandas as pd
 
@@ -1533,8 +1573,7 @@ def read_csv_preserving_decimals(
         pandas_kwargs["encoding"] = encoding
     for file_obj in items:
         with file_obj.open() as handle:
-            scanned = pd.read_csv(handle, **pandas_kwargs)
-        column_kinds, decimal_layouts = _csv_column_scan(scanned)
+            column_kinds, decimal_layouts = _csv_scan_types(handle, sep, encoding)
         with file_obj.open() as handle:
             for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
                 yield _coerce_csv_frame(chunk, column_kinds, decimal_layouts)

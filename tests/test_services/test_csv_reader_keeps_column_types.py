@@ -8,10 +8,15 @@ into DuckDB and reads the destination back.
 
 from __future__ import annotations
 
+import gc
+import weakref
 from decimal import Decimal
+from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
+from datanika.services import dlt_runner
 from datanika.services.dlt_runner import DltRunnerService
 
 duckdb = pytest.importorskip("duckdb", reason="CSV type probes assert against a real DuckDB")
@@ -153,3 +158,76 @@ def test_csv_text_keeps_surrounding_spaces(tmp_path):
     finally:
         con.close()
     assert rows == [(" Ada ", "  keep  "), ("Grace", "  ")]
+
+
+def test_csv_type_scan_does_not_hold_the_whole_file_at_first_yield(tmp_path):
+    """A 2500-row CSV must not keep a 2500-row frame alive at the first load chunk.
+
+    On 27c54b5 the type scan is one unchunked ``pd.read_csv``, ``_csv_column_scan``
+    copies every cell, and that 2500-row frame stays in scope while the first
+    1000-row load chunk is yielded. A chunked-only control leaves 0 such frames.
+    """
+    row_count = 2500
+    source_dir = tmp_path / "src"
+    source_dir.mkdir()
+    csv_path = source_dir / "wide.csv"
+    csv_path.write_text(
+        "id\n" + "\n".join(str(i) for i in range(row_count)) + "\n",
+        encoding="utf-8",
+    )
+
+    with csv_path.open(encoding="utf-8") as handle:
+        control = pd.read_csv(handle, dtype=str)
+    assert len(control) == row_count
+
+    live_full_reads: list[weakref.ref] = []
+    first_yield_live_full: dict[str, int | None] = {"n": None}
+    first_yield_rows: dict[str, int | None] = {"n": None}
+    real_read = pd.read_csv
+    real_coerce = dlt_runner._coerce_csv_frame
+
+    def spy_read(*args, **kwargs):
+        result = real_read(*args, **kwargs)
+        if "chunksize" not in kwargs:
+            live_full_reads.append(weakref.ref(result))
+        return result
+
+    def spy_coerce(frame, *args, **kwargs):
+        coerced = real_coerce(frame, *args, **kwargs)
+        if first_yield_rows["n"] is None:
+            gc.collect()
+            first_yield_rows["n"] = len(coerced)
+            first_yield_live_full["n"] = sum(
+                1 for ref in live_full_reads if ref() is not None and len(ref()) == row_count
+            )
+        return coerced
+
+    db_path = str(tmp_path / "scratch.duckdb")
+    runner = DltRunnerService(pipelines_dir=str(tmp_path / "dlt"))
+    with (
+        patch.object(pd, "read_csv", spy_read),
+        patch.object(dlt_runner, "_coerce_csv_frame", spy_coerce),
+    ):
+        runner.execute(
+            pipeline_id=1,
+            source_type="csv",
+            source_config={},
+            destination_type="duckdb",
+            destination_config={"path": db_path},
+            dlt_config={
+                "write_disposition": "replace",
+                "bucket_url": str(source_dir),
+                "table_name": "wide",
+            },
+            dataset_name="probe",
+            run_id=1,
+        )
+
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT count(*) FROM probe.wide").fetchone()[0]
+    finally:
+        con.close()
+    assert landed == row_count
+    assert first_yield_rows["n"] == 1000
+    assert first_yield_live_full["n"] == 0

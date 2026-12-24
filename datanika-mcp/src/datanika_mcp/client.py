@@ -98,6 +98,11 @@ class DatanikaClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def _put(self, path: str, json: dict | None = None) -> dict:
+        resp = await self._http.put(path, json=json)
+        resp.raise_for_status()
+        return resp.json()
+
     #: Status codes the ``?wait=true`` trigger endpoints use to report the *run's*
     #: outcome. See ``_post`` and core#663.
     _RUN_OUTCOME_STATUSES = (408, 422)
@@ -238,6 +243,8 @@ class DatanikaClient:
         materialization: str = "view",
         description: str | None = None,
         schema_name: str = "staging",
+        tests_config: dict | None = None,
+        destination_connection_id: int | None = None,
     ) -> dict:
         body: dict = {
             "name": name,
@@ -247,7 +254,15 @@ class DatanikaClient:
         }
         if description:
             body["description"] = description
+        if tests_config is not None:
+            body["tests_config"] = tests_config
+        if destination_connection_id is not None:
+            body["destination_connection_id"] = destination_connection_id
         return await self._post("/api/v1/transformations", json=body)
+
+    async def update_transformation(self, transformation_id: int, **fields) -> dict:
+        body = {key: value for key, value in fields.items() if value is not None}
+        return await self._put(f"/api/v1/transformations/{transformation_id}", json=body)
 
     async def bulk_import(self, payload: dict) -> dict:
         return await self._post("/api/v1/import", json=payload)

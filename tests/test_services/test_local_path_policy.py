@@ -165,11 +165,8 @@ def test_a_local_path_is_refused_at_save(db_session, svc, org, forbid, ct):
     assert "Upload the file" in str(exc.value), (
         "the refusal must name a route that works, not merely refuse"
     )
-    assert "S3" not in str(exc.value), (
-        "s3 is WITHDRAWN (WITHDRAWN_SOURCE_TYPES, core#863) — s3fs is absent from the "
-        "image and the type is in neither SOURCE_TYPES nor PICKER_TYPES. Naming it "
-        "sends the refused user to a connector they cannot create, which the "
-        "constant's own comment calls a worse falsehood than the one being fixed."
+    assert "S3" in str(exc.value), (
+        "the refusal must name S3, which the picker offers again (core#863 step 3)"
     )
 
 
@@ -458,37 +455,18 @@ def test_the_refusal_exists_in_every_locale(locale):
         assert data[key] != en[key], f"{locale}.json carries the English string verbatim"
 
 
-def test_no_locale_names_a_withdrawn_connector():
-    """🚨 The spec's own D4 copy says *"point this connection at **S3** or a
-    database"*, and **`s3` is withdrawn** — `WITHDRAWN_SOURCE_TYPES`, core#863.
-    s3fs is absent from the image and the type is in neither `SOURCE_TYPES`,
-    `CONFIG_SCHEMAS` nor `PICKER_TYPES`.
-
-    A refusal exists to name the routes that work. Naming a dead one defeats it,
-    and lands on the person who has just been refused — the worst moment to be
-    sent somewhere that does not exist. The constant's own comment says the same
-    thing about a different connector: *"'Use GCS instead' would name a connector
-    that does not exist, which is a worse falsehood than the one being fixed."*
-
-    ⚠️ When s3 is restored (the trigger is `TestDeferredCapability` in
-    `test_dependency_advisories.py` going red), this assertion is the thing to
-    revisit — the sentence should get S3 back alongside the connector.
-    """
+def test_every_locale_names_s3_in_the_local_path_refusal():
+    """The refusal names routes that work. S3 is offered again (core#863)."""
     import json
 
-    from datanika.services.connection_service import WITHDRAWN_SOURCE_TYPES
+    from datanika.services.connection_service import SOURCE_TYPES
 
-    assert "s3" in WITHDRAWN_SOURCE_TYPES, (
-        "s3 is no longer withdrawn — restore it to the refusal message, which is "
-        "poorer for having only one alternative to offer"
-    )
+    assert "s3" in SOURCE_TYPES
     for locale in ["en", "ru", "el", "de", "fr", "es", "zh", "ar", "sr"]:
         text = json.loads((I18N / f"{locale}.json").read_text(encoding="utf-8"))[
             "connections.local_path_not_allowed"
         ]
-        assert "S3" not in text and "s3://" not in text, (
-            f"{locale}.json's refusal names S3, which cannot be created today: {text!r}"
-        )
+        assert "S3" in text, f"{locale}.json's refusal does not name S3: {text!r}"
 
 
 def test_the_upload_route_still_works_under_the_ban(db_session, svc, org, forbid):

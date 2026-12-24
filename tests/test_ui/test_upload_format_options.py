@@ -129,24 +129,17 @@ class TestTheFormWritesTheKeysTheRunnerReads:
     """
 
     @staticmethod
-    def _pandas_kwargs(reader):
-        """The knobs as dlt actually recorded them.
-
-        They arrive nested under `pandas_kwargs` — `read_csv` forwards
-        `**pandas_kwargs` — and `sep` is pandas' name for a delimiter. Asserting
-        the nesting explicitly matters: a flat `_explicit_args.get("sep")` reads
-        fine and is always `None`, so a test written that way passes only via
-        whatever fallback sits next to it.
-        """
-        return reader._explicit_args.get("pandas_kwargs", {})
+    def _reader_kwargs(reader):
+        """The knobs as dlt actually recorded them on the CSV reader."""
+        return reader._explicit_args
 
     def test_delimiter_reaches_the_csv_reader(self):
         reader = _build_format_reader("csv", _build(form_delimiter=";"))
-        assert self._pandas_kwargs(reader)["sep"] == ";"
+        assert self._reader_kwargs(reader)["sep"] == ";"
 
     def test_encoding_reaches_the_csv_reader(self):
         reader = _build_format_reader("csv", _build(form_encoding="windows-1252"))
-        assert self._pandas_kwargs(reader)["encoding"] == "windows-1252"
+        assert self._reader_kwargs(reader)["encoding"] == "windows-1252"
 
     def test_an_unset_knob_forwards_nothing(self):
         """Guards the assertions above against passing vacuously.
@@ -155,7 +148,9 @@ class TestTheFormWritesTheKeysTheRunnerReads:
         this one would fail — pandas would be handed an override it never asked
         for, which is how an unrequested default becomes a silent wrong answer.
         """
-        assert self._pandas_kwargs(_build_format_reader("csv", _build())) == {}
+        kwargs = self._reader_kwargs(_build_format_reader("csv", _build()))
+        assert kwargs.get("sep") in (None, "")
+        assert kwargs.get("encoding") in (None, "")
 
     def test_file_format_resolves_a_bare_s3_glob_that_would_otherwise_raise(self):
         """The case core#499 calls out: today's error names a fix with no UI."""

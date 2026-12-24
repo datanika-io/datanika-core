@@ -1,4 +1,4 @@
-"""Getting Started checklist widget — 5 steps to first successful pipeline."""
+"""Getting Started checklist widget — 5 steps to load data, run it, and see the result."""
 
 import reflex as rx
 
@@ -80,7 +80,7 @@ def getting_started_checklist() -> rx.Component:
                 _step_row(
                     OnboardingState.progress.has_pipeline,
                     _t["onboarding.step_pipeline"],
-                    "/pipelines/templates",
+                    "/uploads",
                 ),
                 _step_row(
                     OnboardingState.progress.has_run,

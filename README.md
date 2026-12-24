@@ -16,7 +16,7 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 ## Features
 
-🔌 **38 Connectors** — PostgreSQL, MySQL, Oracle, MongoDB, BigQuery, Snowflake, Stripe, HubSpot, Salesforce, Kafka, ClickHouse, and more
+🔌 **39 Connectors** — PostgreSQL, MySQL, Oracle, MongoDB, BigQuery, Snowflake, Stripe, HubSpot, Salesforce, Kafka, ClickHouse, S3, and more
 🔄 **dbt Transformations** — SQL models, tests, snapshots, packages, and source freshness built in
 📊 **Visual Pipeline Builder** — DAG editor with dependency management
 ⏰ **Scheduling** — Cron-based with APScheduler, persistent across restarts
@@ -24,7 +24,7 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 🔐 **Enterprise Security** — RBAC, SSO (SAML/OIDC), audit logging, encrypted credentials
 🌍 **9 Languages** — English, German, French, Spanish, Russian, Greek, Chinese, Arabic, Serbian
 🔌 **REST API** — Full CRUD with OpenAPI/Swagger docs, rate limiting, and scoped API keys
-🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (25 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
+🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (26 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
 🚀 **Pipeline Templates** — One-click starter templates (Stripe→Postgres, Postgres→BigQuery, CSV→DuckDB) with prefilled connection configs
 🔔 **Notifications** — Slack, Telegram, email, and webhook alerts on run completion, plus an in-app notification center
 📦 **Self-Hostable** — Single `docker compose up` — no Kubernetes required
@@ -33,14 +33,25 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 ## Quick Start
 
+You need Docker Engine 24+ with Compose v2. This path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name. A pinned pull of the public core-only image is under [Releases & versioning](#releases--versioning).
+
+![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
+
+The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
+
 ### Docker (recommended)
+
+1. Clone the repository into `datanika`.
+2. Copy `.env.example` to `.env` and edit the settings. At minimum set `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SECRET_KEY`, and keep the matching values inside `DATABASE_URL` and `REDIS_URL`.
+3. Start the stack. Compose builds the image from this checkout.
+4. Open http://localhost:3000 and create an account. The CSV → DuckDB template is the first pipeline that needs no warehouse credentials.
 
 ```bash
 git clone https://github.com/datanika-io/datanika-core.git datanika
 cd datanika
 cp .env.example .env
 # Edit .env with your settings
-docker compose up -d
+docker compose up -d --build
 ```
 
 App available at http://localhost:3000
@@ -70,12 +81,22 @@ git checkout v0.3.1            # source
 docker compose up -d --build   # build the image from that source
 ```
 
-> ⚠️ **There is no publicly pullable image yet.** `ghcr.io/datanika-io/datanika-core`
-> exists but is **private**, so `docker pull` on any tag answers `denied` for everyone
-> outside the org — this README told you otherwise until 2026-09-03. It stays private on
-> purpose: the image grafts in our closed-source cloud plugin, so publishing it as built
-> today would publish that too. **Pin the source tag and build**; that path is exercised
-> by CI.
+The public core-only image is `ghcr.io/datanika-io/datanika`. Pin the immutable
+tag below. Do not pin `dev` or `latest`.
+
+```bash
+docker pull ghcr.io/datanika-io/datanika:dev-bb151ad
+cp .env.example .env
+# Edit .env with your settings
+docker compose -f docker-compose.core.yml up -d
+```
+
+Clone-and-build stays supported: `docker compose up -d --build` from a checkout
+named `datanika`.
+
+> `ghcr.io/datanika-io/datanika-core` stays **private**. It is the cloud edition,
+> and an anonymous `docker pull` of that package still answers `denied`. Do not
+> pull it.
 >
 > **Building it yourself gives you the same artifact we would publish.** Since
 > 2026-09-04 the Dockerfile carries a `DATANIKA_IMAGE_EDITION` build arg, and the
@@ -111,7 +132,7 @@ tag tells you immediately whether you're affected.
 
 | | Datanika | Airbyte | Fivetran | dbt Cloud |
 |---|---|---|---|---|
-| Extract + Load | ✅ 38 connectors | ✅ 600+ [^1] | ✅ 700+ [^1] | ❌ |
+| Extract + Load | ✅ 39 connectors | ✅ 600+ [^1] | ✅ 700+ [^1] | ❌ |
 | Transformations | ✅ dbt built-in | ❌ | ❌ (add-on) | ✅ |
 | Scheduling | ✅ Cron + DAG | ✅ Basic | ✅ Basic | ✅ |
 | Pipeline DAG | ✅ Visual | ❌ | ❌ | ❌ |
@@ -143,23 +164,17 @@ this footnote's date looks old, check the source rather than trusting the number
 
 ## Roadmap
 
-- [x] 38 connectors (databases, SaaS APIs, files, streaming)
-- [x] dbt transformations, tests, snapshots, packages
-- [x] REST API v1 with OpenAPI/Swagger and typed per-connector inline schemas
-- [x] AI-agent compatibility (`/llms.txt`, agent-guide, 5-tier API, golden-path loop, `?wait=true`, `Idempotency-Key`, run cancel, MCP server)
-- [x] Pipeline templates (one-click setup)
-- [x] In-app notification center with Slack, Telegram, Email, Webhook channels
-- [x] SSO (SAML/OIDC) for Enterprise
-- [x] Usage-based billing (cloud plugin)
-- [x] at least 7,000 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed)
-- [x] Kubernetes Helm chart — in-tree at [`deploy/helm/datanika/`](deploy/helm/datanika/); installs the same image as the Compose path. Bundled Postgres/Redis are single-replica and not production-grade — point it at managed databases (see the chart README)
-- [x] Data lineage visualization
+Shipped work is listed under Features. The suite currently has at least 7,000 `def test_` lines under `tests/` and `datanika-mcp/` (unit, security, and E2E; SQLite in-memory for speed). Open work:
+
+- [ ] A second, anonymously pullable core-only image, while `ghcr.io/datanika-io/datanika-core` stays private ([#1785](https://github.com/datanika-io/datanika-core/issues/1785))
+- [ ] Publish the nightly connector smoke result as a public per-connector status ([#1777](https://github.com/datanika-io/datanika-core/issues/1777))
+- [ ] Fail a pending run that the queue never starts, without failing a run that is still queued ([#1772](https://github.com/datanika-io/datanika-core/issues/1772))
 
 ---
 
 ## AI Agent Integration
 
-Datanika speaks [MCP](https://modelcontextprotocol.io/), so AI agents (Claude Desktop, Claude Code, Cursor, …) can browse connections, preview data, compile transformations, and monitor runs natively. **25 tools — 17 read-only, 8 write.** There are two ways in.
+Datanika speaks [MCP](https://modelcontextprotocol.io/), so AI agents (Claude Desktop, Claude Code, Cursor, …) can browse connections, preview data, compile transformations, and monitor runs natively. **26 tools — 17 read-only, 9 write.** There are two ways in.
 
 **Hosted — nothing to install.** Paste this wherever your client accepts a remote MCP server and authorize in the browser:
 
@@ -172,7 +187,7 @@ OAuth 2.1, no API key to handle. **Read-only unless you grant write at consent**
 **Local — stdio.** Published on PyPI as [`datanika-mcp`](https://pypi.org/project/datanika-mcp/) and listed on the [official MCP registry](https://registry.modelcontextprotocol.io) as `io.datanika/datanika-mcp`:
 
 ```bash
-# read-only by default; add --allow-write to enable the 8 write tools
+# read-only by default; add --allow-write to enable the 9 write tools
 uvx datanika-mcp --url https://app.datanika.io --api-key YOUR_KEY
 ```
 

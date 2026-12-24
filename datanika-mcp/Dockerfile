@@ -7,7 +7,7 @@
 # Image Glama build-tests to produce a release for the directory listing (core#402).
 #
 # Glama only needs the server to start and answer an MCP introspection request:
-# all 25 tools register statically via @mcp.tool(), the httpx client opens no
+# all 26 tools register statically via @mcp.tool(), the httpx client opens no
 # connection at construction time, and main() only checks that an API key is
 # *present*. So no live Datanika instance is required to build or introspect.
 #

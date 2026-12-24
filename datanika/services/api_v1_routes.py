@@ -148,6 +148,28 @@ def _get_schedule_svc():
     return _schedule_svc
 
 
+def _json_cell(value):
+    """Convert a query/preview cell to a value stdlib json can encode.
+
+    Starlette ``JSONResponse`` uses ``json.dumps``. A warehouse ``Decimal``
+    raises ``TypeError`` there. Stringify so ``Decimal('90.00')`` stays
+    ``90.00`` on the wire; a float conversion would print the binary miss.
+    Lists and dicts stay JSON arrays and objects; nested Decimals inside
+    them are converted the same way.
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _json_cell(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_cell(item) for item in value]
+    return str(value)
+
+
+def _json_rows(rows):
+    return [[_json_cell(value) for value in row] for row in rows]
+
+
 def _error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": status, "message": message}}, status_code=status)
 
@@ -637,7 +659,7 @@ def preview_connection(request, api_key, session):
     except Exception as exc:
         logger.exception("Preview failed for connection %s", conn_id)
         return _error(500, f"Preview failed: {exc}")
-    return JSONResponse({"columns": cols, "rows": rows})
+    return JSONResponse({"columns": cols, "rows": _json_rows(rows)})
 
 
 @api_endpoint(required_scope="connections:read")
@@ -660,7 +682,7 @@ def query_connection(request, api_key, session):
     except Exception as exc:
         logger.exception("Query failed for connection %s", conn_id)
         return _error(500, f"Query failed: {exc}")
-    return JSONResponse({"columns": cols, "rows": rows})
+    return JSONResponse({"columns": cols, "rows": _json_rows(rows)})
 
 
 # ---------------------------------------------------------------------------

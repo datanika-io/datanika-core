@@ -1,0 +1,166 @@
+# Self-host Compose install that pulls the public core-only image.
+# Production still uses docker-compose.yml and the private cloud package.
+#
+# Pin: ghcr.io/datanika-io/datanika:dev-bb151ad
+# That tag is immutable. Do not replace it with `dev` or `latest`.
+# `latest` is written only on a push to `master`. This package has not
+# been published from `master` yet. `latest` currently shares a digest
+# with `bcf5751`, an April 2026 commit.
+#
+#   cp .env.example .env
+#   docker compose -f docker-compose.core.yml up -d
+#
+# Clone-and-build stays available through docker-compose.yml.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: datanika-postgres
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-datanika}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-datanika}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/pg-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: datanika-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: redis-server --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  app:
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
+    container_name: datanika-app
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus_multiproc
+      GRANIAN_WORKERS: "4"
+      UV_NO_SYNC: "1"
+      REFLEX_REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env - Reflex needs it as REFLEX_REDIS_URL}
+      REFLEX_MOUNT_FRONTEND_COMPILED_APP: "true"
+      FILE_UPLOADS_DIR: /app/uploaded_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    tmpfs:
+      - /tmp/prometheus_multiproc
+    volumes:
+      - dbt_projects:/app/dbt_projects
+      - uploaded_files:/app/uploaded_files
+      - duckdb_data:/var/datanika/duckdb
+    command: >
+      sh -c "uv run alembic upgrade head &&
+             uv run reflex run --env prod --backend-host 0.0.0.0"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  celery:
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
+    container_name: datanika-celery
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      UV_NO_SYNC: "1"
+      FILE_UPLOADS_DIR: /app/uploaded_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - dbt_projects:/app/dbt_projects
+      - uploaded_files:/app/uploaded_files
+      - duckdb_data:/var/datanika/duckdb
+    command: uv run celery -A datanika.tasks.celery_app:celery_app worker -l info -E
+    restart: unless-stopped
+
+  beat:
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
+    container_name: datanika-beat
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      UV_NO_SYNC: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - beat_state:/app/beat_state
+    command: >
+      uv run celery -A datanika.tasks.celery_app:celery_app beat -l info
+      --schedule /app/beat_state/celerybeat-schedule
+    restart: unless-stopped
+
+  scheduler:
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
+    container_name: datanika-scheduler
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      UV_NO_SYNC: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uv run python -m datanika.scheduler_main
+    ports:
+      - "127.0.0.1:9810:9810"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  dbt_projects:
+  uploaded_files:
+  duckdb_data:
+  beat_state:

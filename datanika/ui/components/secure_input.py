@@ -49,6 +49,78 @@ from datanika.errors import InternalInvariantError
 #: whichever vendor it came from.
 _MANAGER_IGNORE_FLAGS = {"data-1p-ignore": "true", "data-lpignore": "true"}
 
+#: Connection-form fields whose values are §6.3 left-to-right runs: hostnames,
+#: ports, schema/table identifiers, URLs, file paths, JSON, and API keys.
+#: A user-written connection name is not in this set.
+LTR_CONFIG_FIELDS = frozenset(
+    {
+        "host",
+        "port",
+        "database",
+        "schema",
+        "user",
+        "username",
+        "path",
+        "folder_path",
+        "project",
+        "dataset",
+        "account",
+        "account_id",
+        "warehouse",
+        "role",
+        "bucket_url",
+        "region_name",
+        "endpoint_url",
+        "base_url",
+        "http_path",
+        "catalog",
+        "workspace",
+        "api_key",
+        "token",
+        "password",
+        "raw_json",
+        "keyfile_json",
+        "extra_headers",
+        "service_account_json",
+        "openapi_spec",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "spreadsheet_url",
+        "owner",
+        "repo",
+        "instance_url",
+        "instance",
+        "domain",
+        "email",
+        "store",
+        "property_id",
+        "customer_id",
+        "developer_token",
+        "client_id",
+        "client_secret",
+        "refresh_token",
+        "login_customer_id",
+        "base_id",
+        "bootstrap_servers",
+        "topics",
+        "group_id",
+        "security_protocol",
+        "sasl_mechanism",
+        "sasl_plain_username",
+        "sasl_plain_password",
+        "schema_registry_url",
+        "schema_registry_username",
+        "schema_registry_password",
+        "auth_source",
+        "table",
+        "table_name",
+        "tenant_id",
+        "site_id",
+        "mode",
+        "file_type",
+    }
+)
+
 
 def no_autofill_attrs(*, secret: bool = False) -> dict[str, str]:
     """The attribute set that opts one control out of every password manager.
@@ -140,11 +212,15 @@ def config_input(
     rather than assumed.
     """
     slug = field.replace("_", "-")
+    attrs = no_autofill_attrs(secret=secret)
+    if field in LTR_CONFIG_FIELDS:
+        attrs["dir"] = "ltr"
+        attrs["data-ltr"] = "true"
     return rx.input(
         name=f"cfg-{slug}",
         id=f"cfg-{slug}",
         type="password" if secret else "text",
-        custom_attrs=no_autofill_attrs(secret=secret),
+        custom_attrs=attrs,
         width=width,
         **props,
     )
@@ -211,10 +287,14 @@ def config_text_area(field: str, *, width: str = "100%", **props) -> rx.Componen
     protected by the same opt-out as the rest.
     """
     slug = field.replace("_", "-")
+    attrs = no_autofill_attrs()
+    if field in LTR_CONFIG_FIELDS:
+        attrs["dir"] = "ltr"
+        attrs["data-ltr"] = "true"
     return rx.text_area(
         name=f"cfg-{slug}",
         id=f"cfg-{slug}",
-        custom_attrs=no_autofill_attrs(),
+        custom_attrs=attrs,
         width=width,
         **props,
     )

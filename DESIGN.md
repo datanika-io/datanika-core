@@ -511,9 +511,9 @@ Every operation in the OpenAPI spec carries an `x-stability` extension (`stable`
 
 ### MCP server (`datanika-mcp/`)
 
-`datanika-mcp/` is a first-class [Model Context Protocol](https://modelcontextprotocol.io/) server that wraps the REST API behind 25 tools (16 read-only + 9 write) covering connections, uploads, transformations, pipelines, runs, templates, and catalog browsing. It is a thin HTTP client — there is no parallel business logic. The server ships as its own uv package installable via `uvx --from "git+https://github.com/datanika-io/datanika-core#subdirectory=datanika-mcp"` so agents (Claude Desktop, Claude Code) can speak to any Datanika instance without shelling out to the UI.
+`datanika-mcp/` is a first-class [Model Context Protocol](https://modelcontextprotocol.io/) server that wraps the REST API behind 26 tools (17 read-only + 9 write) covering connections, uploads, transformations, pipelines, runs, templates, and catalog browsing. It is a thin HTTP client — there is no parallel business logic. The server ships as its own uv package installable via `uvx --from "git+https://github.com/datanika-io/datanika-core#subdirectory=datanika-mcp"` so agents (Claude Desktop, Claude Code) can speak to any Datanika instance without shelling out to the UI.
 
-Write-facing tools (create / update / delete / run) are gated behind `--allow-write`; the default posture is read-only so "connect Claude Desktop to production" does not accidentally mutate pipelines. All 25 tools are decorated with `@mcp.tool()` in `datanika-mcp/src/datanika_mcp/server.py`; the HTTP shim lives in `client.py`. Tests in `tests/test_mcp/test_mcp_server.py` assert the tool surface matches the API and that `--allow-write` correctly filters mutating tools.
+Write-facing tools (create / update / delete / run) are gated behind `--allow-write`; the default posture is read-only so "connect Claude Desktop to production" does not accidentally mutate pipelines. All 26 tools are decorated with `@mcp.tool()` in `datanika-mcp/src/datanika_mcp/server.py`; the HTTP shim lives in `client.py`. Tests in `tests/test_mcp/test_mcp_server.py` assert the tool surface matches the API and that `--allow-write` correctly filters mutating tools.
 
 ## Notification Center
 

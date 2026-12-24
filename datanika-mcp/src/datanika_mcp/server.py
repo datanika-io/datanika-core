@@ -354,6 +354,8 @@ async def create_transformation(
     materialization: str = "view",
     description: str | None = None,
     schema_name: str = "staging",
+    tests_config: dict | None = None,
+    destination_connection_id: int | None = None,
 ) -> str:
     """Create a new dbt SQL transformation.
 
@@ -367,12 +369,66 @@ async def create_transformation(
         materialization: 'view', 'table', 'incremental', 'ephemeral', or 'snapshot'.
         description: Optional description.
         schema_name: Target schema (default 'staging').
+        tests_config: Optional dbt generic tests, forwarded to POST /api/v1/transformations.
+        destination_connection_id: Optional destination connection. Compile, preview,
+            and run need this id; REST create already accepts it.
     """
     _session().require_write("create_transformation")
     return json.dumps(
         await _session().client.create_transformation(
-            name, sql_body, materialization, description, schema_name
+            name,
+            sql_body,
+            materialization,
+            description,
+            schema_name,
+            tests_config,
+            destination_connection_id,
         ),
+        indent=2,
+    )
+
+
+@mcp.tool()
+async def update_transformation(
+    transformation_id: int,
+    name: str | None = None,
+    sql_body: str | None = None,
+    materialization: str | None = None,
+    description: str | None = None,
+    schema_name: str | None = None,
+    tests_config: dict | None = None,
+) -> str:
+    """Update an existing dbt SQL transformation.
+
+    Write tool: available only when this session was granted write access —
+    the local server's --allow-write flag, or an OAuth consent in which the
+    user approved write. Read-only sessions refuse it.
+
+    Args:
+        transformation_id: The transformation to update.
+        name: Optional new model name.
+        sql_body: Optional replacement dbt-compatible SQL.
+        materialization: Optional 'view', 'table', 'incremental', 'ephemeral', or 'snapshot'.
+        description: Optional description.
+        schema_name: Optional target schema.
+        tests_config: Optional dbt generic tests. Forwarded with the other
+            supplied fields to PUT /api/v1/transformations/{id}.
+    """
+    _session().require_write("update_transformation")
+    fields = {
+        key: value
+        for key, value in {
+            "name": name,
+            "sql_body": sql_body,
+            "materialization": materialization,
+            "description": description,
+            "schema_name": schema_name,
+            "tests_config": tests_config,
+        }.items()
+        if value is not None
+    }
+    return json.dumps(
+        await _session().client.update_transformation(transformation_id, **fields),
         indent=2,
     )
 

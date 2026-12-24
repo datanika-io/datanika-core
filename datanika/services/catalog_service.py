@@ -5,11 +5,12 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from dlt.destinations.impl.clickhouse.configuration import ClickHouseClientConfiguration
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, or_, select, text
 from sqlalchemy.orm import Session
 
 from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.dependency import NodeType
+from datanika.models.upload import Upload
 
 logger = logging.getLogger(__name__)
 
@@ -219,16 +220,58 @@ class CatalogService:
     ) -> CatalogEntry:
         """Create or update a catalog entry.
 
-        Matched on org_id + table_name + schema_name + dataset_name.
+        Matched on org_id + entry_type + table_name + schema_name + dataset_name.
+        When ``connection_id`` is set, that destination is part of the match
+        so the same table name on another connection stays a separate entry.
+        A scoped upsert adopts a live null-``connection_id`` row only when that
+        row already belongs to this origin, or when the owning upload is
+        deleted. Another live upload's legacy row stays with its owner. An
+        unscoped upsert does not raise when two destinations already share
+        those names.
         """
         stmt = select(CatalogEntry).where(
             CatalogEntry.org_id == org_id,
+            CatalogEntry.entry_type == entry_type,
             CatalogEntry.table_name == table_name,
             CatalogEntry.schema_name == schema_name,
             CatalogEntry.dataset_name == dataset_name,
             CatalogEntry.deleted_at.is_(None),
         )
-        entry = session.execute(stmt).scalar_one_or_none()
+        if connection_id is not None:
+            stmt = stmt.where(
+                or_(
+                    CatalogEntry.connection_id == connection_id,
+                    CatalogEntry.connection_id.is_(None),
+                )
+            )
+        matches = list(session.execute(stmt.order_by(CatalogEntry.id)).scalars().all())
+        entry = None
+        if connection_id is not None:
+            own = [
+                row
+                for row in matches
+                if row.origin_type == origin_type and row.origin_id == origin_id
+            ]
+            entry = next((row for row in own if row.connection_id == connection_id), None)
+            if entry is None:
+                entry = next((row for row in own if row.connection_id is None), None)
+            if entry is None:
+                reclaimable = [
+                    row
+                    for row in matches
+                    if CatalogService._catalog_row_is_reclaimable(session, org_id, row)
+                ]
+                entry = next(
+                    (row for row in reclaimable if row.connection_id == connection_id),
+                    None,
+                )
+                if entry is None:
+                    entry = next(
+                        (row for row in reclaimable if row.connection_id is None),
+                        None,
+                    )
+        elif matches:
+            entry = next((row for row in matches if row.connection_id is None), matches[0])
 
         if entry is None:
             entry = CatalogEntry(
@@ -259,6 +302,16 @@ class CatalogService:
 
         session.flush()
         return entry
+
+    @staticmethod
+    def _catalog_row_is_reclaimable(session: Session, org_id: int, entry: CatalogEntry) -> bool:
+        """True when a deleted upload left this row and a later upload may take it."""
+        if entry.origin_type != NodeType.UPLOAD:
+            return False
+        upload = session.execute(
+            select(Upload).where(Upload.id == entry.origin_id, Upload.org_id == org_id)
+        ).scalar_one_or_none()
+        return upload is not None and upload.deleted_at is not None
 
     @staticmethod
     def get_entry(session: Session, org_id: int, entry_id: int) -> CatalogEntry | None:

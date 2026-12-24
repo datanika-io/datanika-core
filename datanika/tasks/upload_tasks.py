@@ -3,18 +3,23 @@
 import logging
 import os
 import traceback
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from sqlalchemy import select
+import pandas as pd
+from sqlalchemy import create_engine, inspect, or_, select, text
 from sqlalchemy.orm import Session
 
 from datanika.errors import UserFacingError
-from datanika.models.catalog_entry import CatalogEntryType
+from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.connection import Connection, ConnectionType
 from datanika.models.dependency import NodeType
 from datanika.models.run import CatalogSyncVerdict, RunStatus
 from datanika.models.upload import Upload, UploadMode, UploadStatus
-from datanika.services.catalog_service import CatalogService, dbt_sources_for_entries
+from datanika.services.catalog_service import (
+    CLICKHOUSE_DATASET_TABLE_SEPARATOR,
+    CatalogService,
+    dbt_sources_for_entries,
+)
 from datanika.services.connection_service import _build_sa_url, get_org_connection
 from datanika.services.dbt_project import DbtProjectService
 from datanika.services.dlt_runner import (
@@ -50,6 +55,154 @@ _GLOB_LITERAL = str.maketrans({"*": "[*]", "?": "[?]", "[": "[[]"})
 def _literal_file_glob(filename: str) -> str:
     """A glob that matches this filename and no other name."""
     return PurePosixPath(filename).name.translate(_GLOB_LITERAL)
+
+
+_DLT_INTERNAL_COLUMN_PREFIX = "_dlt"
+
+
+def _dlt_identifier(name: str) -> str:
+    from dlt.common.normalizers.naming.snake_case import NamingConvention
+
+    return NamingConvention().normalize_identifier(name)
+
+
+def _loader_table_name(
+    catalog_name: str,
+    destination_type: ConnectionType | None = None,
+    dataset_name: str | None = None,
+) -> str:
+    """dlt table name for a catalogued destination table.
+
+    ClickHouse catalogues ``<dataset>___<table>`` because that is the name
+    queries use (core#1397). The loader and column drop need the unprefixed
+    name dlt was given.
+    """
+    name = str(catalog_name)
+    if destination_type == ConnectionType.CLICKHOUSE and dataset_name:
+        prefix = f"{dataset_name}{CLICKHOUSE_DATASET_TABLE_SEPARATOR}"
+        if name.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
+def _catalog_name_matches_loader_table(
+    catalog_name: str,
+    loader_table: str,
+    destination_type: ConnectionType,
+    dataset_name: str,
+) -> bool:
+    loader = _dlt_identifier(loader_table)
+    raw_catalog = _loader_table_name(catalog_name, destination_type, dataset_name)
+    catalog_loader = _dlt_identifier(raw_catalog)
+    if catalog_loader == loader:
+        return True
+    # Nested JSON / JSONL / Parquet loads write child tables named
+    # ``<parent>__<path>``. dlt identifier normalization collapses ``__`` to
+    # ``_``, so the child check uses the destination name, not the normalized one.
+    return raw_catalog.lower().startswith(f"{loader}__")
+
+
+def _previous_upload_table(
+    session: Session,
+    org_id: int,
+    upload_id: int,
+    *,
+    destination_type: ConnectionType | None = None,
+    dataset_name: str | None = None,
+) -> str | None:
+    """The one table this upload already catalogued, if it has exactly one."""
+    rows = session.scalars(
+        select(CatalogEntry.table_name).where(
+            CatalogEntry.org_id == org_id,
+            CatalogEntry.origin_type == NodeType.UPLOAD,
+            CatalogEntry.origin_id == upload_id,
+            CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+            CatalogEntry.deleted_at.is_(None),
+        )
+    ).all()
+    names = sorted(
+        {_loader_table_name(str(name), destination_type, dataset_name) for name in rows if name}
+    )
+    parents = [name for name in names if "__" not in name and not name.startswith("_dlt")]
+    if len(parents) == 1:
+        return parents[0]
+    if len(names) == 1:
+        return names[0]
+    return None
+
+
+def resolve_uploaded_file_table_name(
+    *,
+    configured_table_name: str | None,
+    original_name: str,
+    previous_table_name: str | None,
+) -> str | None:
+    """Table an uploaded file writes to.
+
+    An explicit ``table_name`` wins. A replacement keeps the table this
+    upload already landed, so a new filename does not leave the model's
+    source behind (core#1796). Otherwise the file stem names the table
+    (core#492). The destination schema is not searched: another upload
+    can share it.
+    """
+    if configured_table_name:
+        return _dlt_identifier(str(configured_table_name))
+    if previous_table_name:
+        return str(previous_table_name)
+    stem = PurePosixPath(original_name).stem
+    return _dlt_identifier(stem) if stem else None
+
+
+def _csv_header_columns(
+    extracted_dir: str,
+    original_name: str,
+    *,
+    delimiter: str = ",",
+    encoding: str = "utf-8-sig",
+) -> list[str]:
+    path = Path(extracted_dir) / Path(original_name).name
+    # Same reader as the loader: pandas accepts a multi-character separator,
+    # which ``csv.reader`` rejects after the rows have already landed.
+    frame = pd.read_csv(path, sep=delimiter, encoding=encoding, nrows=0)
+    return [_dlt_identifier(str(name).strip()) for name in frame.columns if str(name).strip()]
+
+
+def drop_replaced_file_columns(
+    destination_config: dict,
+    destination_type,
+    schema: str,
+    table: str,
+    incoming_columns: list[str],
+) -> list[str]:
+    """Drop destination columns the replacement file no longer has.
+
+    dlt ``replace`` adds the new column and leaves the old one filled with
+    NULL, so ``sum(old)`` still succeeds. Dropping the missing column makes
+    the old model fail instead (core#1796).
+    """
+    incoming = {_dlt_identifier(name) for name in incoming_columns}
+    engine = create_engine(_build_sa_url(destination_config, destination_type))
+    dropped: list[str] = []
+    try:
+        inspector = inspect(engine)
+        existing = [col["name"] for col in inspector.get_columns(table, schema=schema)]
+        preparer = engine.dialect.identifier_preparer
+        qualified = (
+            f"{preparer.quote_schema(schema)}.{preparer.quote(table)}"
+            if schema
+            else preparer.quote(table)
+        )
+        with engine.begin() as conn:
+            for column in existing:
+                if column.lower().startswith(_DLT_INTERNAL_COLUMN_PREFIX):
+                    continue
+                if _dlt_identifier(column) in incoming:
+                    continue
+                conn.execute(text(f"ALTER TABLE {qualified} DROP COLUMN {preparer.quote(column)}"))
+                dropped.append(column)
+    finally:
+        engine.dispose()
+    return dropped
 
 
 def file_glob_for_uploaded_file(
@@ -120,6 +273,58 @@ def _sync_catalog_after_upload(
     else:
         schema_name = dataset_name
         tables = catalog_svc.introspect_tables(sa_url, schema_name=dataset_name)
+
+    # A shared BigQuery / Snowflake / Databricks dataset holds every upload's
+    # tables. Cataloguing the whole schema reassigns origin_id to whoever ran
+    # last, and a later CSV replacement then misses its previous table.
+    config = upload.dlt_config or {}
+    written = config.get("table_name")
+    if not written and config.get("table") and config.get("mode") != "full_database":
+        written = config.get("table")
+    if written:
+        tables = [
+            tbl
+            for tbl in tables
+            if _catalog_name_matches_loader_table(
+                tbl["table_name"],
+                str(written),
+                dst_conn.connection_type,
+                dataset_name,
+            )
+        ]
+    live_upload_ids = set(
+        session.scalars(
+            select(Upload.id).where(
+                Upload.org_id == org_id,
+                Upload.deleted_at.is_(None),
+            )
+        )
+    )
+    owned_elsewhere = set()
+    for entry in session.scalars(
+        select(CatalogEntry).where(
+            CatalogEntry.org_id == org_id,
+            CatalogEntry.dataset_name == dataset_name,
+            CatalogEntry.schema_name == schema_name,
+            or_(
+                CatalogEntry.connection_id == dst_conn.id,
+                CatalogEntry.connection_id.is_(None),
+            ),
+            CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+            CatalogEntry.deleted_at.is_(None),
+            CatalogEntry.origin_id != upload.id,
+        )
+    ):
+        if entry.origin_type == NodeType.UPLOAD and entry.origin_id not in live_upload_ids:
+            continue
+        if entry.connection_id is None:
+            owner = session.execute(
+                select(Upload).where(Upload.id == entry.origin_id, Upload.org_id == org_id)
+            ).scalar_one_or_none()
+            if owner is not None and owner.destination_connection_id != dst_conn.id:
+                continue
+        owned_elsewhere.add(entry.table_name)
+    tables = [tbl for tbl in tables if tbl["table_name"] not in owned_elsewhere]
 
     for tbl in tables:
         catalog_svc.upsert_entry(
@@ -324,7 +529,10 @@ def run_upload(
                     # the only layer that knows the original name — the runner
                     # sees a hash-named extract dir and a `*.csv` glob, so
                     # without this the advertised onboarding run lands in a
-                    # table called `csv` (core#492).
+                    # table called `csv` (core#492). A later replacement keeps
+                    # that table: a new filename must not leave the model's
+                    # source behind (core#1796). The reuse itself waits until
+                    # the destination schema is known, below.
                     if not dlt_config.get("table_name"):
                         stem = PurePosixPath(uploaded_file.original_name).stem
                         if stem:
@@ -358,6 +566,25 @@ def run_upload(
                 dataset_name = destination_dataset_name(
                     dst_conn.connection_type.value, dst_config
                 ) or to_dataset_name(upload.name)
+                if uploaded_file:
+                    resolved = resolve_uploaded_file_table_name(
+                        configured_table_name=upload.dlt_config.get("table_name"),
+                        original_name=uploaded_file.original_name,
+                        previous_table_name=_previous_upload_table(
+                            session,
+                            org_id,
+                            upload.id,
+                            destination_type=dst_conn.connection_type,
+                            dataset_name=dataset_name,
+                        ),
+                    )
+                    if resolved:
+                        dlt_config["table_name"] = resolved
+                        if upload.dlt_config.get("table_name") != resolved:
+                            upload.dlt_config = {
+                                **(upload.dlt_config or {}),
+                                "table_name": resolved,
+                            }
                 # core#1404. An incremental upload's runs share one pipeline name, the cursor's
                 # identity, because dlt restores a cursor from the destination by name. Each run
                 # still gets its own working directory, `pipeline_<run>_run_<run>`, which the
@@ -392,6 +619,25 @@ def run_upload(
                 logs = str(result["load_info"])
                 # ETL bytes_processed from LoadInfo file sizes (spec §5.5)
                 bytes_processed = _extract_bytes_from_load_info(result.get("load_info"))
+                if (
+                    uploaded_file
+                    and extracted_dir
+                    and src_conn.connection_type.value == "csv"
+                    and dlt_config.get("table_name")
+                ):
+                    incoming = _csv_header_columns(
+                        extracted_dir,
+                        uploaded_file.original_name,
+                        delimiter=dlt_config.get("delimiter") or ",",
+                        encoding=dlt_config.get("encoding") or "utf-8-sig",
+                    )
+                    drop_replaced_file_columns(
+                        dst_config,
+                        dst_conn.connection_type,
+                        dataset_name,
+                        dlt_config["table_name"],
+                        incoming,
+                    )
             finally:
                 if extracted_dir and uploaded_file:
                     file_svc.cleanup_extracted(uploaded_file)

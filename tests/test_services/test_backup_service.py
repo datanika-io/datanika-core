@@ -404,6 +404,79 @@ class TestImportBackup:
             e["code"] == ImportErrorCode.UNKNOWN_CONNECTION_REF for e in exc_info.value.errors
         )
 
+    def test_overwrite_restore_keeps_backed_up_config_without_table_name(
+        self, db_session, encryption, conn_svc, upload_svc, org
+    ):
+        src = conn_svc.create_connection(
+            db_session,
+            org.id,
+            "Src",
+            ConnectionType.POSTGRES,
+            {"host": "localhost"},
+            actor_user_id=make_org_admin(db_session, org.id),
+        )
+        dst = conn_svc.create_connection(
+            db_session,
+            org.id,
+            "Dst",
+            ConnectionType.DUCKDB,
+            {"path": "/tmp/restore.duckdb"},
+            actor_user_id=make_org_admin(db_session, org.id),
+        )
+        upload = upload_svc.create_upload(
+            db_session,
+            org.id,
+            "First Run Orders",
+            None,
+            src.id,
+            dst.id,
+            {"uploaded_file_id": 1, "table_name": "orders"},
+            actor_user_id=make_org_admin(db_session, org.id),
+        )
+        data = self._make_backup(
+            connections=[
+                {
+                    "name": "Src",
+                    "connection_type": "postgres",
+                    "config": {"host": "localhost"},
+                    "freshness_config": None,
+                },
+                {
+                    "name": "Dst",
+                    "connection_type": "duckdb",
+                    "config": {"path": "/tmp/restore.duckdb"},
+                    "freshness_config": None,
+                },
+            ],
+            uploads=[
+                {
+                    "name": "First Run Orders",
+                    "description": None,
+                    "source_connection_name": "Src",
+                    "destination_connection_name": "Dst",
+                    "dlt_config": {"uploaded_file_id": 1},
+                    "status": "draft",
+                },
+            ],
+        )
+        BackupService.import_backup(
+            db_session,
+            org.id,
+            encryption,
+            conn_svc,
+            upload_svc,
+            data,
+            {
+                ("connection", "Src"): "overwrite",
+                ("connection", "Dst"): "overwrite",
+                ("upload", "First Run Orders"): "overwrite",
+            },
+            actor_user_id=make_org_admin(db_session, org.id),
+        )
+        db_session.refresh(upload)
+        assert "table_name" not in (upload.dlt_config or {})
+        assert upload.dlt_config.get("uploaded_file_id") == 1
+
 
 class TestDetectConflicts:
     def test_detect_conflicts_finds_duplicates(

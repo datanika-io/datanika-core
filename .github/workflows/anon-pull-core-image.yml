@@ -1,0 +1,107 @@
+name: Anonymous pull of the core-only image
+
+# Pulls ghcr.io/datanika-io/datanika with no registry login, probes the
+# artifact, and asserts that ghcr.io/datanika-io/datanika-core still refuses
+# an anonymous pull. Local Docker stays off; this job is the pull evidence.
+#
+# The pin lives in docker-compose.core.yml. This workflow reads that file
+# rather than restating the tag.
+
+on:
+  pull_request:
+    branches: [dev, master]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+  merge_group:
+    types: [checks_requested]
+
+concurrency:
+  group: anon-pull-core-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'merge_group' }}
+
+jobs:
+  anon-pull-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Refuse a leftover GHCR login
+        run: |
+          docker logout ghcr.io || true
+          if [ -f "${HOME}/.docker/config.json" ] && grep -q ghcr.io "${HOME}/.docker/config.json"; then
+            echo "::error::a GHCR credential is still present; this pull would not be anonymous"
+            exit 1
+          fi
+
+      - name: Read the pinned image from Compose
+        id: pin
+        run: |
+          PIN=$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("docker-compose.core.yml").read_text(encoding="utf-8")
+          images = {
+              img
+              for img in re.findall(r"ghcr\.io/datanika-io/datanika:[A-Za-z0-9._-]+", text)
+              if not img.startswith("ghcr.io/datanika-io/datanika-core:")
+          }
+          if len(images) != 1:
+              raise SystemExit(f"expected one pinned public image, found {sorted(images)}")
+          image = images.pop()
+          tag = image.rsplit(":", 1)[1]
+          if tag in {"dev", "latest", "bcf5751"}:
+              raise SystemExit(f"refusing floating or rejected pin {tag}")
+          print(image)
+          PY
+          )
+          echo "image=${PIN}" >> "$GITHUB_OUTPUT"
+          echo "Pinned image: ${PIN}"
+
+      - uses: astral-sh/setup-uv@v8.0.0
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Export the locked pins
+        run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o lock-pins.txt
+          echo "exported $(grep -c '==' lock-pins.txt) pins"
+
+      - name: Anonymous pull of the public core-only image
+        run: |
+          docker pull "${{ steps.pin.outputs.image }}"
+          docker image inspect "${{ steps.pin.outputs.image }}" --format 'pulled {{.RepoTags}} digest={{index .RepoDigests 0}} created={{.Created}}'
+
+      - name: Probe the pulled image
+        run: |
+          python3 scripts/probe_built_image.py \
+            --image "${{ steps.pin.outputs.image }}" \
+            --edition core \
+            --lock-pins lock-pins.txt
+
+      - name: Anonymous pull of the private package must fail
+        run: |
+          set +e
+          docker pull ghcr.io/datanika-io/datanika-core:dev
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "::error::anonymous pull of ghcr.io/datanika-io/datanika-core:dev succeeded; that package must stay private"
+            exit 1
+          fi
+          echo "anonymous pull of ghcr.io/datanika-io/datanika-core:dev failed as required (exit ${status})"
+
+      - name: Record what latest and bcf5751 are
+        run: |
+          docker pull ghcr.io/datanika-io/datanika:latest
+          docker pull ghcr.io/datanika-io/datanika:bcf5751
+          echo "latest:"
+          docker image inspect ghcr.io/datanika-io/datanika:latest --format 'created={{.Created}} digest={{index .RepoDigests 0}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}'
+          echo "bcf5751:"
+          docker image inspect ghcr.io/datanika-io/datanika:bcf5751 --format 'created={{.Created}} digest={{index .RepoDigests 0}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}'
+          echo "pinned:"
+          docker image inspect "${{ steps.pin.outputs.image }}" --format 'created={{.Created}} digest={{index .RepoDigests 0}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}'

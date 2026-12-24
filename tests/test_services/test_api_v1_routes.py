@@ -1,9 +1,14 @@
 """Tests for REST API v1 endpoints."""
 
+import json
+from decimal import Decimal
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import duckdb
 import pytest
 from starlette.applications import Starlette
+from starlette.responses import JSONResponse
 from starlette.testclient import TestClient
 
 import datanika.models.invitation  # noqa: F401
@@ -130,6 +135,93 @@ def _patch_auth(fake_api_key, rate_limit_ok):
         engine.dispose()
 
     return _ctx()
+
+
+_PAID_AMOUNTS = (
+    Decimal("19.99"),
+    Decimal("5.50"),
+    Decimal("42.00"),
+    Decimal("8.25"),
+    Decimal("11.10"),
+    Decimal("3.16"),
+)
+_UNPAID_AMOUNTS = (Decimal("7.00"), Decimal("1.25"))
+_CONTRACT_TOTAL = Decimal("90.00")
+_FLOAT_MISS = "89.99999999999999"
+_PAID_SUM = (
+    "SELECT count(*) AS paid_order_rows, sum(amount) AS paid_sales_total "
+    "FROM first_run_orders.orders WHERE status = 'paid'"
+)
+_AMOUNT_SAMPLE = "SELECT amount FROM first_run_orders.orders ORDER BY order_id LIMIT 3"
+_STRUCTURED_QUERY = "SELECT nums, rec, amounts, paid FROM shaped"
+
+
+def _seed_decimal_warehouse(path: Path) -> None:
+    con = duckdb.connect(str(path))
+    try:
+        con.execute("CREATE SCHEMA first_run_orders")
+        con.execute(
+            "CREATE TABLE first_run_orders.orders ("
+            "order_id INTEGER, status VARCHAR, amount DECIMAL(4,2))"
+        )
+        rows = [(i + 1, "paid", str(amount)) for i, amount in enumerate(_PAID_AMOUNTS)]
+        rows.extend(
+            (len(_PAID_AMOUNTS) + i + 1, "pending", str(amount))
+            for i, amount in enumerate(_UNPAID_AMOUNTS)
+        )
+        con.executemany(
+            "INSERT INTO first_run_orders.orders VALUES (?, ?, ?)",
+            rows,
+        )
+    finally:
+        con.close()
+
+
+def _seed_structured_warehouse(path: Path) -> None:
+    con = duckdb.connect(str(path))
+    try:
+        con.execute(
+            "CREATE TABLE shaped ("
+            "nums INTEGER[], rec STRUCT(a INTEGER, b VARCHAR), "
+            "amounts DECIMAL(4,2)[], paid STRUCT(total DECIMAL(4,2)))"
+        )
+        con.execute(
+            "INSERT INTO shaped VALUES ("
+            "[1, 2], {'a': 7, 'b': 'x'}, [19.99, 5.50], {'total': 90.00})"
+        )
+    finally:
+        con.close()
+
+
+def _create_duckdb_connection(http, db_path: Path) -> int:
+    resp = http.post(
+        "/api/v1/connections",
+        json={
+            "name": "decimal warehouse",
+            "connection_type": "duckdb",
+            "config": {"path": str(db_path)},
+        },
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+def _handler_json(resp) -> dict:
+    """Serialize the HTTP body the way the live handlers do: Starlette JSONResponse."""
+    payload = json.loads(resp.content.decode("utf-8"))
+    rendered = JSONResponse(payload)
+    return json.loads(rendered.body.decode("utf-8"))
+
+
+def _printed_total(value) -> str:
+    return "" if value is None else str(value)
+
+
+def _assert_contract_total(printed: str, *, surface: str) -> None:
+    assert printed != _FLOAT_MISS, f"{surface} printed {_FLOAT_MISS}"
+    assert Decimal(printed) == _CONTRACT_TOTAL, f"{surface} printed {printed!r}"
+    assert printed == "90.00", f"{surface} printed {printed!r}; the contract figure is 90.00"
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +479,108 @@ class TestConnectionIntrospection:
                 headers=_auth_headers(),
             )
             assert resp.status_code == 400
+
+    def test_preview_and_query_serialize_decimal_cells_through_jsonresponse(
+        self, client, fake_api_key, rate_limit_ok, tmp_path
+    ):
+        """DECIMAL cells must survive the handlers' JSONResponse (core#1802).
+
+        Passing a cell through ``_to_json_safe`` is not this check. The live
+        handlers return ``JSONResponse({"columns": cols, "rows": rows})``.
+        """
+        db = tmp_path / "decimal.duckdb"
+        _seed_decimal_warehouse(db)
+        with _patch_auth(fake_api_key, rate_limit_ok):
+            conn_id = _create_duckdb_connection(client, db)
+
+            preview = client.post(
+                f"/api/v1/connections/{conn_id}/preview",
+                json={"table": "orders", "schema": "first_run_orders", "limit": 8},
+                headers=_auth_headers(),
+            )
+            assert preview.status_code == 200, preview.text
+            preview_body = _handler_json(preview)
+            assert preview_body["columns"] == ["order_id", "status", "amount"]
+            assert len(preview_body["rows"]) == 8
+            amount_idx = preview_body["columns"].index("amount")
+            preview_amounts = [_printed_total(row[amount_idx]) for row in preview_body["rows"]]
+            assert preview_amounts[:3] == ["19.99", "5.50", "42.00"]
+            for printed in preview_amounts:
+                assert printed != _FLOAT_MISS
+
+            query = client.post(
+                f"/api/v1/connections/{conn_id}/query",
+                json={"query": _PAID_SUM},
+                headers=_auth_headers(),
+            )
+            assert query.status_code == 200, query.text
+            query_body = _handler_json(query)
+            assert query_body["columns"] == ["paid_order_rows", "paid_sales_total"]
+            paid_rows, paid_total = query_body["rows"][0]
+            assert paid_rows == 6
+            _assert_contract_total(_printed_total(paid_total), surface="connection query paid sum")
+
+            sample = client.post(
+                f"/api/v1/connections/{conn_id}/query",
+                json={"query": _AMOUNT_SAMPLE},
+                headers=_auth_headers(),
+            )
+            assert sample.status_code == 200, sample.text
+            sample_body = _handler_json(sample)
+            assert [_printed_total(row[0]) for row in sample_body["rows"]] == [
+                "19.99",
+                "5.50",
+                "42.00",
+            ]
+
+            count = client.post(
+                f"/api/v1/connections/{conn_id}/query",
+                json={"query": "SELECT count(*) FROM first_run_orders.orders"},
+                headers=_auth_headers(),
+            )
+            assert count.status_code == 200, count.text
+            count_body = _handler_json(count)
+            assert count_body["rows"] == [[8]]
+
+    def test_preview_and_query_keep_list_and_struct_json_shape(
+        self, client, fake_api_key, rate_limit_ok, tmp_path
+    ):
+        """LIST and STRUCT cells must stay JSON arrays and objects (core#1802).
+
+        Passing a cell through ``_to_json_safe`` is not this check. The live
+        handlers return ``JSONResponse({"columns": cols, "rows": rows})``.
+        """
+        db = tmp_path / "structured.duckdb"
+        _seed_structured_warehouse(db)
+        with _patch_auth(fake_api_key, rate_limit_ok):
+            conn_id = _create_duckdb_connection(client, db)
+
+            preview = client.post(
+                f"/api/v1/connections/{conn_id}/preview",
+                json={"table": "shaped", "limit": 1},
+                headers=_auth_headers(),
+            )
+            assert preview.status_code == 200, preview.text
+            preview_body = _handler_json(preview)
+            assert preview_body["columns"] == ["nums", "rec", "amounts", "paid"]
+            nums, rec, amounts, paid = preview_body["rows"][0]
+            assert nums == [1, 2]
+            assert rec == {"a": 7, "b": "x"}
+            assert [_printed_total(value) for value in amounts] == ["19.99", "5.50"]
+            _assert_contract_total(_printed_total(paid["total"]), surface="preview STRUCT total")
+
+            query = client.post(
+                f"/api/v1/connections/{conn_id}/query",
+                json={"query": _STRUCTURED_QUERY},
+                headers=_auth_headers(),
+            )
+            assert query.status_code == 200, query.text
+            query_body = _handler_json(query)
+            nums, rec, amounts, paid = query_body["rows"][0]
+            assert nums == [1, 2]
+            assert rec == {"a": 7, "b": "x"}
+            assert [_printed_total(value) for value in amounts] == ["19.99", "5.50"]
+            _assert_contract_total(_printed_total(paid["total"]), surface="query STRUCT total")
 
     def test_introspect_404_for_unknown_connection(self, client, fake_api_key, rate_limit_ok):
         with _patch_auth(fake_api_key, rate_limit_ok):

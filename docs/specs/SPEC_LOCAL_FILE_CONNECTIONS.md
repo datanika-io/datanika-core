@@ -227,7 +227,7 @@ only people the feature was ever for, and so no existing local deployment breaks
   reads the stored config, and Test Connection is optional.
 - The refusal is a **helpful** message, not a validation error — it must name a route that **works**:
   *"Local file paths aren't available on this deployment. Upload the file instead, or point this
-  connection at a database."* The upload route is already the primary one in the form
+  connection at S3 or a database."* The upload route is already the primary one in the form
   (`uploaded_file_id`).
 
   > 🚨 **CORRECTED 2026-09-03. This bullet used to read *"…available on Datanika Cloud. Upload the
@@ -236,19 +236,15 @@ only people the feature was ever for, and so no existing local deployment breaks
   > `connections.local_path_not_allowed`); this is the spec catching up to it, recorded rather than
   > silently overwritten so it is not "restored".
   >
-  > 1. 🚨 **`s3` is WITHDRAWN** — [core#863]. `ConnectionType.S3` survives for existing rows, but it
-  >    is not in `PICKER_TYPES`, and `connections.py:101` deliberately renders a
-  >    `connections.s3_withdrawn` notice for anyone who *searches* the picker for "s3". So the old
-  >    copy refused a user and then pointed them at the one route the very next screen also refuses.
+  > 1. 🚨 **`s3` was WITHDRAWN** — [core#863] — while the picker could not offer it. The refusal
+  >    then named only upload and a database. Step 3 returns `s3` to `PICKER_TYPES`, and this
+  >    sentence names S3 again.
   >    🔑 **A refusal that names routes which work is good copy; naming a route that does not work is
   >    worse than naming none** — the reader has already been told "no" once, and the second no is
   >    the one that makes them leave.
   > 2. ⚠️ **"Datanika Cloud" contradicted this decision's own reasoning** — see the note directly
   >    below on why this is a *setting* and not an edition check. A self-hoster who sets the flag
   >    would have been told their deployment is Datanika Cloud.
-  >
-  > ⚠️ **Restore the S3 half only in the same change that returns `s3` to `PICKER_TYPES`** — the same
-  > coupling `connections.py:104` already states for the withdrawal notice.
 - `s3://` and other remote schemes are unaffected **by the local-path test** — it explicitly excludes
   them, because a bucket URL means the same thing in both containers. ⚠️ That is a statement about
   *this check*, not about the connector being available; see the correction above.

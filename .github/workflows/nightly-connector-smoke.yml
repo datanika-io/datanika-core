@@ -18,9 +18,16 @@ concurrency:
   group: nightly-connector-smoke
   cancel-in-progress: false
 
+# Probe jobs only read the tree. The publish job is the one writer, and it
+# names contents: write itself (core#1777).
+permissions:
+  contents: read
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # The per-key connector secrets + QA_BIGQUERY_SA_JSON are scoped to the
     # `production` environment. Without this line the job runs without them and
     # the credential-gate fails loud.
@@ -232,7 +239,7 @@ jobs:
           EXPECT_DESELECTED=2
 
           rc=0
-          pytest tests/test_connector_smoke/ -v --tb=short -rs -k "not oracle" | tee /tmp/smoke.log || rc=$?
+          pytest tests/test_connector_smoke/ -v --tb=short -rs -k "not oracle" --junitxml=smoke-junit.xml | tee /tmp/smoke.log || rc=$?
 
           # ⚠️ Do NOT parse pytest's English summary line for the tier counts.
           # Measured on pytest 9.0.2: a strict XPASS is reported as `failed` and
@@ -314,6 +321,16 @@ jobs:
             --data-urlencode "text=${TEXT}" \
             --data-urlencode "parse_mode=HTML"
 
+      # After the alert: an always() upload before a job-level failure() page
+      # makes a failed upload look like a failed probe (core#873).
+      - name: Keep the smoke junit for the public status file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-junit
+          path: smoke-junit.xml
+          if-no-files-found: warn
+
   # Oracle runs in its own job with an ephemeral XE service container, isolated
   # from the SaaS probes above so an Oracle image/boot hiccup can't mask a real
   # SaaS-credential expiry (the point of the nightly). Oracle has no offline
@@ -321,6 +338,8 @@ jobs:
   # is exercised end-to-end (core#312, connectors Wave-1).
   oracle-smoke:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # Only for the Telegram token; the Oracle creds below are for an ephemeral
     # throwaway container, not secrets (mirrors the postgres test:test pattern
     # in ci.yml's migration-roundtrip job).
@@ -402,6 +421,7 @@ jobs:
           tests/test_connector_smoke/test_wave1_connectors_smoke.py
           tests/test_connector_smoke/test_wave1_connectors_extract_load.py
           -v --tb=short -k oracle
+          --junitxml=oracle-junit.xml
 
       - name: Telegram alert on failure
         if: failure()
@@ -415,3 +435,71 @@ jobs:
             --data-urlencode "chat_id=1201995" \
             --data-urlencode "text=${TEXT}" \
             --data-urlencode "parse_mode=HTML"
+
+      # After the alert, same reason as the smoke job (core#873).
+      - name: Keep the Oracle junit for the public status file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-junit
+          path: oracle-junit.xml
+          if-no-files-found: warn
+
+  # Public per-connector status (core#1777). Runs even when a probe failed,
+  # because a failed HubSpot night is exactly the result the JSON must carry.
+  # The job token can write contents here and nowhere else in this workflow.
+  publish-connector-status:
+    needs: [smoke, oracle-smoke]
+    # A failed probe still publishes. A dispatch from any other branch does not:
+    # that run would otherwise force-push its own SHA over the public file.
+    if: always() && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Download the smoke junit
+        uses: actions/download-artifact@v4
+        with:
+          name: smoke-junit
+          path: artifacts/smoke
+        continue-on-error: true
+
+      - name: Download the Oracle junit
+        uses: actions/download-artifact@v4
+        with:
+          name: oracle-junit
+          path: artifacts/oracle
+        continue-on-error: true
+
+      - name: Emit connector-status.json
+        run: |
+          python scripts/emit_connector_status.py \
+            --smoke-junit artifacts/smoke/smoke-junit.xml \
+            --oracle-junit artifacts/oracle/oracle-junit.xml \
+            --out connector-status.json \
+            --sha "${{ github.sha }}" \
+            --run-date "$(date -u +%F)"
+          python -c "import json; json.load(open('connector-status.json'))"
+          # Positive artifact: the file exists, parses, and names the head.
+          grep -q '"head_sha"' connector-status.json
+
+      - name: Force-update the orphan connector-status branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp connector-status.json /tmp/connector-status.json
+          git checkout --orphan connector-status
+          git rm -rf .
+          cp /tmp/connector-status.json connector-status.json
+          git add connector-status.json
+          git commit -m "Publish connector-status.json from the nightly smoke"
+          git push --force origin connector-status
+

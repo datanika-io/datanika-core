@@ -39,12 +39,12 @@ name: Build & push image
 # plugin — every container healthy, nothing metered, which is core#772's shape.
 # Guarded by tests/test_deploy/test_core_only_image.py.
 #
-# 🟡 THE CORE-ONLY IMAGE EXISTS AND IS NOT PUBLISHED HERE, deliberately. `ci.yml`'s
-# `core-only-image` job builds and probes it on every PR; nothing pushes it. GHCR
-# visibility is per PACKAGE and not per tag, so publishing it means a SECOND package
-# and a one-way public/private decision — not a tag added to this list. The order that
-# keeps that door shut is build → verify → decide, and only the third step is left.
-# Do not add a core-only tag to `Compute tags` below to "get it started".
+# 🟡 THE CORE-ONLY IMAGE IS NOT PUBLISHED HERE. `ci.yml`'s `core-only-image` job
+# builds and probes it on every PR. `build-push-core-image.yml` pushes that edition
+# to the second package `ghcr.io/datanika-io/datanika` (core#1785). GHCR visibility
+# is per PACKAGE and not per tag, so a core-only tag on THIS package would still
+# sit behind the private cloud image. Do not add a core-only tag to `Compute tags`
+# below.
 
 on:
   push:

@@ -1,20 +1,23 @@
 """DltRunnerService — builds dlt pipeline/source/destination and executes pipelines."""
 
+import csv
 import datetime
 import inspect
+import io
 import logging
 import os
 import re
 import shutil
+import sys
 from collections.abc import Callable, Iterator
-from decimal import Decimal
+from decimal import Context, Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
 import dlt
 from dlt.common import json as dlt_json
 from dlt.extract.items_transform import BaseItemTransform, ItemTransform
 from dlt.extract.utils import wrap_iterator
-from dlt.sources.filesystem import filesystem, read_csv, read_parquet
+from dlt.sources.filesystem import filesystem, read_parquet
 from dlt.sources.rest_api import rest_api_source
 from dlt.sources.sql_database import sql_database, sql_table
 from sqlalchemy.exc import InvalidRequestError
@@ -1369,18 +1372,530 @@ def connection_offers_delimiter(connection_type: str) -> bool:
     return connection_type in SUPPORTED_FILE_TYPES
 
 
+_CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
+_CSV_BOOL = {"true": True, "false": False}
+# Arrow decimal128 holds 38 digits. The process default Decimal context is 28.
+_CSV_DECIMAL_CONTEXT = Context(prec=38)
+_CSV_INT64_MIN = -(2**63)
+_CSV_INT64_MAX = 2**63 - 1
+_CSV_DECIMAL128_MAX_PRECISION = 38
+# pandas default NA tokens. The load still uses dtype=str, which turns these
+# into missing values; the scan must type the column from the remaining cells.
+_CSV_PANDAS_NA = frozenset(
+    {
+        "",
+        "#N/A",
+        "#N/A N/A",
+        "#NA",
+        "-1.#IND",
+        "-1.#QNAN",
+        "-NaN",
+        "-nan",
+        "1.#IND",
+        "1.#QNAN",
+        "<NA>",
+        "N/A",
+        "NA",
+        "NULL",
+        "NaN",
+        "None",
+        "n/a",
+        "nan",
+        "null",
+    }
+)
+
+
+def _csv_raw_text(value) -> str | None:
+    """Return the cell as written. Missing stays missing; spaces stay spaces."""
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    text = value if isinstance(value, str) else str(value)
+    return text if text != "" else None
+
+
+def _csv_decimal_fits_arrow(text: str) -> bool:
+    """True when the token fits Arrow decimal128 precision and scale."""
+    parsed = Decimal(text.strip())
+    if not parsed.is_finite():
+        return False
+    int_digits, scale = _csv_decimal_parts(text)
+    if scale > _CSV_DECIMAL128_MAX_PRECISION:
+        return False
+    return max(int_digits + scale, scale, 1) <= _CSV_DECIMAL128_MAX_PRECISION
+
+
+def _csv_token_kind(text: str) -> str:
+    """Classify a cell for column typing. Surrounding spaces do not change the kind."""
+    token = text.strip()
+    if token.lower() in _CSV_BOOL:
+        return "bool"
+    if _CSV_INT.fullmatch(token):
+        digits = token[1:] if token[:1] in "+-" else token
+        if len(digits) > 19:
+            return "text"
+        try:
+            value = int(token)
+        except ValueError:
+            return "text"
+        if value < _CSV_INT64_MIN or value > _CSV_INT64_MAX:
+            return "text"
+        return "int"
+    try:
+        parsed = Decimal(token)
+    except InvalidOperation:
+        return "text"
+    if not parsed.is_finite() or not _csv_decimal_fits_arrow(token):
+        return "text"
+    return "decimal"
+
+
+def _csv_decimal_parts(text: str) -> tuple[int, int]:
+    """Return integer digits and scale of one numeric token."""
+    tup = Decimal(text.strip()).as_tuple()
+    if not isinstance(tup.exponent, int):
+        return 38, 18
+    digits = len(tup.digits)
+    if tup.exponent >= 0:
+        return digits + tup.exponent, 0
+    scale = -tup.exponent
+    return max(digits - scale, 0), scale
+
+
+def _csv_scan_encoding(encoding: str | None) -> str:
+    """UTF-8 loads strip a BOM, matching ``pd.read_csv``."""
+    enc = encoding or "utf-8"
+    if enc.lower().replace("_", "-") in {"utf-8", "utf8"}:
+        return "utf-8-sig"
+    return enc
+
+
+def _csv_scan_delimiter(sep: str | None) -> str | None:
+    """``csv.reader`` needs one character. pandas treats ``\\t`` as a tab."""
+    if not sep:
+        return None
+    if sep == "\\t":
+        return "\t"
+    return sep
+
+
+def _csv_record_token(
+    kinds: dict[str, set[str]],
+    decimals: dict[str, tuple[int, int]],
+    column: str,
+    text: str | None,
+) -> None:
+    """Add one scanned cell to the file-wide column kinds and decimal layout."""
+    if _csv_scan_missing(text):
+        return
+    kind = _csv_token_kind(text)
+    kinds[column].add(kind)
+    if kind not in {"int", "decimal"}:
+        return
+    value_digits, value_scale = _csv_decimal_parts(text)
+    prev_digits, prev_scale = decimals[column]
+    decimals[column] = (
+        max(prev_digits, value_digits),
+        max(prev_scale, value_scale),
+    )
+
+
+def _csv_split_whitespace_line(line: str) -> list[str]:
+    """Split one record the way pandas 2.3.3 C engine does for separator ``\\s+``.
+
+    pandas keeps ``\\s+`` on the C engine, so a quoted field stays together and
+    the quotes are stripped. A quote that does not start the field is literal.
+    A newline inside quotes stays in the field. ``line.split()`` would treat
+    spaces inside quotes as separators.
+    """
+    fields: list[str] = []
+    index = 0
+    length = len(line)
+    while index < length:
+        while index < length and line[index] in " \t\f\v":
+            index += 1
+        if index >= length:
+            break
+        chars: list[str] = []
+        if line[index] == '"':
+            index += 1
+            while index < length:
+                if line[index] == '"':
+                    if index + 1 < length and line[index + 1] == '"':
+                        chars.append('"')
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                chars.append(line[index])
+                index += 1
+            while index < length and line[index] not in " \t\f\v\r\n":
+                chars.append(line[index])
+                index += 1
+        else:
+            while index < length and line[index] not in " \t\f\v\r\n":
+                chars.append(line[index])
+                index += 1
+        fields.append("".join(chars))
+    return fields
+
+
+def _csv_iter_whitespace_rows(stream) -> Iterator[list[str]]:
+    """Yield ``\\s+`` rows, keeping a quoted field open across newlines.
+
+    Each character is visited once. An unfinished quoted record is not
+    concatenated and walked again after every new line. An unclosed quote
+    raises ``ParserError`` at EOF, matching pandas 2.3.3, instead of typing
+    the rest of the file as one field.
+    """
+    record_chars: list[str] = []
+    in_quotes = False
+    at_field_start = True
+    pending_quote = False
+    pending_cr = False
+
+    def emit(record: str) -> list[str] | None:
+        if record.strip() == "":
+            return None
+        return _csv_split_whitespace_line(record)
+
+    def finish_record() -> list[str] | None:
+        nonlocal record_chars, at_field_start, in_quotes, pending_quote
+        record = "".join(record_chars)
+        record_chars = []
+        at_field_start = True
+        in_quotes = False
+        pending_quote = False
+        return emit(record)
+
+    def consume(char: str) -> list[str] | None:
+        nonlocal in_quotes, at_field_start, pending_quote, pending_cr
+        if pending_quote:
+            pending_quote = False
+            if char == '"':
+                record_chars.append('"')
+                record_chars.append('"')
+                return None
+            record_chars.append('"')
+            in_quotes = False
+            at_field_start = False
+        if pending_cr:
+            pending_cr = False
+            row = finish_record()
+            if char == "\n":
+                return row
+            nested = consume(char)
+            return row if nested is None else nested
+        if in_quotes:
+            if char == '"':
+                pending_quote = True
+                return None
+            record_chars.append(char)
+            return None
+        if char in "\r\n":
+            if char == "\r":
+                pending_cr = True
+                return None
+            return finish_record()
+        record_chars.append(char)
+        if char in " \t\f\v":
+            at_field_start = True
+            return None
+        if char == '"' and at_field_start:
+            in_quotes = True
+            at_field_start = False
+            return None
+        at_field_start = False
+        return None
+
+    for raw in stream:
+        for char in raw:
+            row = consume(char)
+            if row is not None:
+                yield row
+    if pending_quote:
+        pending_quote = False
+        record_chars.append('"')
+        in_quotes = False
+    if in_quotes:
+        import pandas as pd
+
+        raise pd.errors.ParserError("EOF inside string starting at row 1")
+    if pending_cr or record_chars:
+        row = finish_record()
+        if row is not None:
+            yield row
+
+
+def _csv_split_pandas_line(line: str, sep: str) -> list[str]:
+    """Split one line the way pandas 2.3.3 ``read_csv`` does for this separator.
+
+    pandas treats ``\\s+`` as whitespace on the C engine, which honors quoting.
+    Every other separator longer than one character is a regular expression.
+    Regex separators ignore quoting, so a quoted cell can still split and the
+    quote characters stay in the fields.
+    """
+    if sep == r"\s+":
+        return _csv_split_whitespace_line(line)
+    return re.split(sep, line)
+
+
+def _csv_iter_multichar_rows(stream, sep: str) -> Iterator[list[str]]:
+    """Yield CSV rows for a delimiter longer than one character.
+
+    ``csv.reader`` rejects that delimiter. ``\\s+`` stays on the C engine,
+    keeps a quoted field together, and keeps that field open across
+    newlines. Other multi-character separators are regular expressions,
+    ignore quoting, and split each physical line. This walk stays on the
+    text stream and does not call ``pd.read_csv``, so a mid-flight cancel
+    that counts chunked pandas reads still sees the first load chunk first.
+    """
+    if sep == r"\s+":
+        yield from _csv_iter_whitespace_rows(stream)
+        return
+    for raw in stream:
+        line = raw.rstrip("\r\n")
+        if line == "":
+            continue
+        yield _csv_split_pandas_line(line, sep)
+
+
+def _csv_raise_field_limit() -> int:
+    """Lift the stdlib field cap so the scan can read what pandas already reads."""
+    previous = csv.field_size_limit()
+    candidate = sys.maxsize
+    while candidate > previous:
+        try:
+            csv.field_size_limit(candidate)
+            return previous
+        except OverflowError:
+            candidate //= 2
+    return previous
+
+
+def _csv_pandas_headers(header: list[str]) -> list[str]:
+    """Name empty and duplicate header cells the way ``pd.read_csv`` does.
+
+    pandas 2.3.3 names empty cells ``Unnamed: N``, mangles named columns
+    before unnamed ones, and skips a suffix that collides with a later
+    original header such as ``amount.1``.
+    """
+    names: list[str] = []
+    unnamed: list[int] = []
+    for index, raw in enumerate(header):
+        name = str(raw).lstrip("\ufeff")
+        if name == "":
+            names.append(f"Unnamed: {index}")
+            unnamed.append(index)
+        else:
+            names.append(name)
+    counts: dict[str, int] = {}
+    unnamed_set = set(unnamed)
+    order = [i for i in range(len(names)) if i not in unnamed_set] + unnamed
+    for i in order:
+        col = names[i]
+        old_col = col
+        cur_count = counts.get(col, 0)
+        if cur_count > 0:
+            while cur_count > 0:
+                counts[old_col] = cur_count + 1
+                col = f"{old_col}.{cur_count}"
+                if col in names:
+                    cur_count += 1
+                else:
+                    cur_count = counts.get(col, 0)
+        names[i] = col
+        counts[col] = cur_count + 1
+    return names
+
+
+def _csv_scan_missing(text: str | None) -> bool:
+    return text is None or text in _CSV_PANDAS_NA
+
+
+def _csv_text_stream(handle, encoding: str | None):
+    """Return a text stream for ``csv.reader``. Detach so the caller still owns ``handle``."""
+    if isinstance(handle, io.TextIOBase):
+        return handle, None
+    wrapper = io.TextIOWrapper(handle, encoding=_csv_scan_encoding(encoding), newline="")
+    return wrapper, wrapper
+
+
+def _csv_scan_types(
+    handle,
+    sep: str | None = None,
+    encoding: str | None = None,
+) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
+    """Collect file-wide token kinds and decimal layout without holding every row.
+
+    The scan walks the file as text. It does not call ``pd.read_csv``, so a
+    mid-flight cancel that counts chunked pandas reads still sees the first
+    load chunk before the second (SPEC_RUN_CANCELLATION §7 2b). A delimiter
+    longer than one character cannot go through ``csv.reader``. ``\\s+``
+    keeps a quoted field open across newlines; other multi-character
+    separators split each line the way pandas does.
+    """
+    delimiter = _csv_scan_delimiter(sep)
+    stream, wrapper = _csv_text_stream(handle, encoding)
+    previous_limit = _csv_raise_field_limit()
+    try:
+        if delimiter is not None and len(delimiter) != 1:
+            reader = _csv_iter_multichar_rows(stream, delimiter)
+        else:
+            reader_kwargs: dict = {}
+            if delimiter:
+                reader_kwargs["delimiter"] = delimiter
+            reader = csv.reader(stream, **reader_kwargs)
+        header = None
+        for row in reader:
+            if not row or all(cell == "" for cell in row):
+                continue
+            header = row
+            break
+        if header is None:
+            return {}, {}
+        columns = _csv_pandas_headers(header)
+        kinds: dict[str, set[str]] = {column: set() for column in columns}
+        decimals: dict[str, tuple[int, int]] = {column: (1, 0) for column in columns}
+        for row in reader:
+            if not row:
+                continue
+            offset = max(0, len(row) - len(columns))
+            for index, column in enumerate(columns):
+                value = row[index + offset] if index + offset < len(row) else None
+                _csv_record_token(kinds, decimals, column, _csv_raw_text(value))
+        return kinds, decimals
+    finally:
+        csv.field_size_limit(previous_limit)
+        if wrapper is not None:
+            wrapper.detach()
+
+
+def _csv_decimal_arrow_type(layout: tuple[int, int]):
+    import pyarrow as pa
+
+    int_digits, scale = layout
+    scale = min(scale, _CSV_DECIMAL128_MAX_PRECISION)
+    precision = min(_CSV_DECIMAL128_MAX_PRECISION, max(1, int_digits + scale, scale))
+    return pa.decimal128(precision, scale)
+
+
+def _coerce_csv_column(
+    values: list,
+    kinds: set[str] | None = None,
+    decimal_layout: tuple[int, int] | None = None,
+) -> list:
+    """Coerce one CSV column to a single Arrow-safe type.
+
+    A column of ``10`` and ``5.50`` is all Decimal. A number beside text stays
+    text. ``true``/``false`` become bool. Non-numeric text keeps its spaces.
+    ``kinds`` is the file-wide set when the reader has already scanned every
+    chunk; otherwise the kinds are taken from ``values``.
+    """
+    raws = [_csv_raw_text(value) for value in values]
+    if kinds is None:
+        kinds = {_csv_token_kind(text) for text in raws if text is not None}
+    if not kinds or "text" in kinds:
+        return raws
+    if kinds <= {"bool"}:
+        return [None if text is None else _CSV_BOOL[text.strip().lower()] for text in raws]
+    if kinds <= {"int"}:
+        return [None if text is None else int(text.strip()) for text in raws]
+    if kinds <= {"int", "decimal"}:
+        scale = 0 if decimal_layout is None else decimal_layout[1]
+        quantum = Decimal(1).scaleb(-scale)
+        return [
+            None
+            if text is None
+            else Decimal(text.strip()).quantize(quantum, context=_CSV_DECIMAL_CONTEXT)
+            for text in raws
+        ]
+    return raws
+
+
+def _coerce_csv_frame(
+    frame,
+    column_kinds: dict[str, set[str]] | None = None,
+    decimal_layouts: dict[str, tuple[int, int]] | None = None,
+):
+    """Keep CSV decimal text as Decimal so a money column is not a binary float."""
+    import pandas as pd
+
+    out = frame.copy()
+    for column in out.columns:
+        kinds = None if column_kinds is None else column_kinds.get(str(column), set())
+        layout = None if decimal_layouts is None else decimal_layouts.get(str(column))
+        coerced = _coerce_csv_column(out[column].tolist(), kinds, layout)
+        if (
+            kinds is not None
+            and layout is not None
+            and kinds
+            and "text" not in kinds
+            and kinds <= {"int", "decimal"}
+            and "decimal" in kinds
+        ):
+            out[column] = pd.array(coerced, dtype=pd.ArrowDtype(_csv_decimal_arrow_type(layout)))
+        else:
+            out[column] = coerced
+    return out
+
+
+@dlt.transformer(name="_read_csv")
+def read_csv_preserving_decimals(
+    items,
+    sep: str | None = None,
+    encoding: str | None = None,
+    chunksize: int = 1000,
+):
+    """Read CSV rows without turning decimal text into binary floats.
+
+    pandas infers ``5.50`` as float64. DuckDB then stores DOUBLE, and
+    ``sum(amount)`` for the first-run fixture prints ``89.99999999999999``
+    instead of ``90.00`` (core#1800). The file is read as text, each column is
+    coerced to one type across the whole file, and each load chunk is yielded
+    as a DataFrame so dlt keeps the scale the file wrote.
+
+    The type scan walks the file as text and keeps only column kinds and
+    decimal layout. Mid-flight cancel counts chunked ``pd.read_csv`` reads as
+    load chunks (SPEC_RUN_CANCELLATION §7 2b). A scan that consumed those
+    reads, including a multi-character delimiter scan, or that held the whole
+    file as one frame, would either leave the destination empty after cancel
+    or keep a full-file DataFrame alive at the first yield.
+    """
+    import pandas as pd
+
+    pandas_kwargs: dict = {"dtype": str}
+    if sep:
+        pandas_kwargs["sep"] = sep
+    if encoding:
+        pandas_kwargs["encoding"] = encoding
+    for file_obj in items:
+        with file_obj.open() as handle:
+            column_kinds, decimal_layouts = _csv_scan_types(handle, sep, encoding)
+        with file_obj.open() as handle:
+            for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
+                yield _coerce_csv_frame(chunk, column_kinds, decimal_layouts)
+
+
 def _build_format_reader(file_format: str, dlt_config: dict):
     """Build the transformer for a resolved format, with its format options."""
     if file_format in FORMATS_WITH_DELIMITER:
-        # `read_csv` forwards **pandas_kwargs, so the CSV knobs are pandas'.
-        # Only forwarded when set — pandas already infers the header row and
-        # column types, and an unrequested override is a silent wrong answer.
-        pandas_kwargs = {}
+        # Delimiter and encoding are forwarded only when set — an unrequested
+        # override is a silent wrong answer. The reader always parses as text
+        # so decimal columns keep their scale (core#1800).
+        reader_kwargs: dict = {}
         if dlt_config.get("delimiter"):
-            pandas_kwargs["sep"] = dlt_config["delimiter"]
+            reader_kwargs["sep"] = dlt_config["delimiter"]
         if dlt_config.get("encoding"):
-            pandas_kwargs["encoding"] = dlt_config["encoding"]
-        return read_csv(**pandas_kwargs)
+            reader_kwargs["encoding"] = dlt_config["encoding"]
+        return read_csv_preserving_decimals(**reader_kwargs)
 
     if file_format == "parquet":
         return read_parquet()

@@ -309,15 +309,15 @@ def test_worked_pin_is_an_app_tag_not_the_first_release(readme: str) -> None:
 
 
 def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> None:
-    """The image stays private. A public GHCR package is not open work.
+    """The cloud package stays private. The core-only package is the pull path.
 
-    The warning that ``docker pull`` is denied has to stay. The sentence that
-    pointed at issue 1014 as if publication were still in progress does not:
-    that issue closed because publishing the package is the wrong fix.
+    ``ghcr.io/datanika-io/datanika-core`` still answers denied. The public
+    package is a different name. Clone-and-build stays supported.
     """
-    assert "There is no publicly pullable image yet" in readme
+    assert "ghcr.io/datanika-io/datanika-core" in readme
     assert "**private**" in readme
-    assert "Pin the source tag and build" in readme
+    assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in readme
+    assert "docker compose up -d --build" in readme
     assert "Publishing this under a public GHCR package is tracked" not in readme
 
 
@@ -387,3 +387,86 @@ def test_a_floor_more_than_a_thousand_behind_fails() -> None:
 def test_one_new_test_does_not_move_the_floor() -> None:
     assert_test_count_floor(7000, 7001)
     assert_test_count_floor(7000, 7000 + _TEST_COUNT_LAG_LIMIT)
+
+
+# ---------------------------------------------------------------------------
+# New-reader README (core#1784): visual, Quick Start, forward roadmap
+# ---------------------------------------------------------------------------
+
+_MD_IMAGE = re.compile(r"!\[([^\]]+)\]\(([^)]+)\)")
+_ISSUE_LINK = re.compile(r"https://github\.com/datanika-io/datanika-core/issues/(\d+)")
+
+
+def _section(readme: str, heading: str, nxt: str) -> str:
+    start = readme.index(heading)
+    end = readme.index(nxt, start + len(heading))
+    return readme[start:end]
+
+
+def test_quick_start_shows_a_running_product_visual(readme: str) -> None:
+    """A new reader sees the running product next to the first commands.
+
+    The invariant is one local image with non-empty alt text in the Quick Start
+    section, and that the file exists. Pinning today's filename would fail a
+    later replacement that still shows the product.
+    """
+    block = _section(readme, "## Quick Start", "## Releases")
+    images = _MD_IMAGE.findall(block)
+    assert images, "Quick Start has no product visual"
+    alt, src = images[0]
+    assert alt.strip(), "product visual has empty alt text"
+    assert not src.startswith(("http://", "https://")), (
+        "product visual must be a file in this repo, not a remote URL"
+    )
+    path = README.parent / src
+    assert path.is_file(), f"product visual is missing: {src}"
+    assert path.stat().st_size > 0, f"product visual is empty: {src}"
+
+
+def test_quick_start_tells_a_new_reader_how_to_reach_the_ui(readme: str) -> None:
+    """Clone-and-build stays the path while there is no public image.
+
+    The clone directory name is already guarded. This pins the rest a new
+    reader needs: Docker, the env file, a start command, and the local URL.
+    """
+    block = _section(readme, "## Quick Start", "## Releases")
+    assert "Docker" in block
+    assert "cp .env.example .env" in block
+    assert "docker compose up" in block
+    assert "http://localhost:3000" in block
+    assert "docker pull" not in block
+
+
+def test_roadmap_lists_open_work_tied_to_issues(readme: str) -> None:
+    """The roadmap is forward work, not a list of finished boxes.
+
+    Each unchecked item must point at a core issue. Pinning today's issue
+    numbers would fail when that work ships and the item is replaced.
+    """
+    block = _section(readme, "## Roadmap", "## AI Agent Integration")
+    open_items = [line for line in block.splitlines() if line.startswith("- [ ]")]
+    assert open_items, "roadmap has no unchecked item"
+    checked_only = [line for line in block.splitlines() if line.startswith("- [x]")]
+    assert not checked_only, f"roadmap still lists finished work as checked boxes: {checked_only}"
+    for item in open_items:
+        assert _ISSUE_LINK.search(item), f"open roadmap item is not tied to a core issue: {item!r}"
+
+
+def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
+    readme: str,
+) -> None:
+    """The public package may be pulled. The private package may not.
+
+    An instruction to pull `datanika-core` would send a reader at a denied
+    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-bb151ad`.
+    """
+    pull_lines = [
+        line
+        for line in readme.splitlines()
+        if "docker pull" in line.lower() and "denied" not in line.lower()
+    ]
+    assert pull_lines, "README lost the public docker pull command"
+    for line in pull_lines:
+        assert "ghcr.io/datanika-io/datanika-core" not in line
+        if "ghcr.io/datanika-io/datanika" in line:
+            assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in line

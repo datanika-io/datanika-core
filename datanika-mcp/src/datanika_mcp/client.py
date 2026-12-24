@@ -244,6 +244,7 @@ class DatanikaClient:
         description: str | None = None,
         schema_name: str = "staging",
         tests_config: dict | None = None,
+        destination_connection_id: int | None = None,
     ) -> dict:
         body: dict = {
             "name": name,
@@ -255,6 +256,8 @@ class DatanikaClient:
             body["description"] = description
         if tests_config is not None:
             body["tests_config"] = tests_config
+        if destination_connection_id is not None:
+            body["destination_connection_id"] = destination_connection_id
         return await self._post("/api/v1/transformations", json=body)
 
     async def update_transformation(self, transformation_id: int, **fields) -> dict:

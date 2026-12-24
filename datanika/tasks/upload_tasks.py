@@ -289,6 +289,19 @@ def _sync_catalog_after_upload(
                 dataset_name,
             )
         ]
+        owned_elsewhere = {
+            entry.table_name
+            for entry in session.scalars(
+                select(CatalogEntry).where(
+                    CatalogEntry.org_id == org_id,
+                    CatalogEntry.dataset_name == dataset_name,
+                    CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+                    CatalogEntry.deleted_at.is_(None),
+                    CatalogEntry.origin_id != upload.id,
+                )
+            )
+        }
+        tables = [tbl for tbl in tables if tbl["table_name"] not in owned_elsewhere]
 
     for tbl in tables:
         catalog_svc.upsert_entry(

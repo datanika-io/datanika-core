@@ -1370,9 +1370,11 @@ def connection_offers_delimiter(connection_type: str) -> bool:
 
 
 _CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
+_CSV_BOOL = {"true": True, "false": False}
 
 
-def _csv_cell_text(value) -> str | None:
+def _csv_raw_text(value) -> str | None:
+    """Return the cell as written. Missing stays missing; spaces stay spaces."""
     if value is None:
         return None
     try:
@@ -1382,28 +1384,48 @@ def _csv_cell_text(value) -> str | None:
             return None
     except (TypeError, ValueError):
         pass
-    text = str(value).strip()
-    return text or None
+    text = value if isinstance(value, str) else str(value)
+    return text if text != "" else None
 
 
-def _coerce_csv_cell(value):
-    """Turn one CSV text cell into int or Decimal when the text is numeric."""
-    text = _csv_cell_text(value)
-    if text is None:
-        return None
-    if _CSV_INT.fullmatch(text):
-        return int(text)
+def _csv_token_kind(text: str) -> str:
+    """Classify a cell for column typing. Surrounding spaces do not change the kind."""
+    token = text.strip()
+    if token.lower() in _CSV_BOOL:
+        return "bool"
+    if _CSV_INT.fullmatch(token):
+        return "int"
     try:
-        return Decimal(text)
+        Decimal(token)
     except InvalidOperation:
-        return value if not isinstance(value, str) else text
+        return "text"
+    return "decimal"
+
+
+def _coerce_csv_column(values: list) -> list:
+    """Coerce one CSV column to a single Arrow-safe type.
+
+    A column of ``10`` and ``5.50`` is all Decimal. A number beside text stays
+    text. ``true``/``false`` become bool. Non-numeric text keeps its spaces.
+    """
+    raws = [_csv_raw_text(value) for value in values]
+    kinds = {_csv_token_kind(text) for text in raws if text is not None}
+    if not kinds or "text" in kinds:
+        return raws
+    if kinds <= {"bool"}:
+        return [None if text is None else _CSV_BOOL[text.strip().lower()] for text in raws]
+    if kinds <= {"int"}:
+        return [None if text is None else int(text.strip()) for text in raws]
+    if kinds <= {"int", "decimal"}:
+        return [None if text is None else Decimal(text.strip()) for text in raws]
+    return raws
 
 
 def _coerce_csv_frame(frame):
     """Keep CSV decimal text as Decimal so a money column is not a binary float."""
     out = frame.copy()
     for column in out.columns:
-        out[column] = [_coerce_csv_cell(value) for value in out[column].tolist()]
+        out[column] = _coerce_csv_column(out[column].tolist())
     return out
 
 
@@ -1418,9 +1440,9 @@ def read_csv_preserving_decimals(
 
     pandas infers ``5.50`` as float64. DuckDB then stores DOUBLE, and
     ``sum(amount)`` for the first-run fixture prints ``89.99999999999999``
-    instead of ``90.00`` (core#1800). The file is read as text, numeric cells
-    become ``int`` or ``Decimal``, and each chunk is yielded as a DataFrame so
-    dlt keeps the scale the file wrote.
+    instead of ``90.00`` (core#1800). The file is read as text, each column is
+    coerced to one type, and each chunk is yielded as a DataFrame so dlt keeps
+    the scale the file wrote.
     """
     import pandas as pd
 

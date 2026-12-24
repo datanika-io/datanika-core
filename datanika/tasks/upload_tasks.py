@@ -318,7 +318,9 @@ def _sync_catalog_after_upload(
         if entry.origin_type == NodeType.UPLOAD and entry.origin_id not in live_upload_ids:
             continue
         if entry.connection_id is None:
-            owner = session.get(Upload, entry.origin_id)
+            owner = session.execute(
+                select(Upload).where(Upload.id == entry.origin_id, Upload.org_id == org_id)
+            ).scalar_one_or_none()
             if owner is not None and owner.destination_connection_id != dst_conn.id:
                 continue
         owned_elsewhere.add(entry.table_name)

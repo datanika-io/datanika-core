@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Iterator
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
 import dlt
@@ -1371,6 +1371,8 @@ def connection_offers_delimiter(connection_type: str) -> bool:
 
 _CSV_INT = re.compile(r"^[+-]?(0|[1-9]\d*)$")
 _CSV_BOOL = {"true": True, "false": False}
+# Arrow decimal128 holds 38 digits. The process default Decimal context is 28.
+_CSV_DECIMAL_CONTEXT = Context(prec=38)
 
 
 def _csv_raw_text(value) -> str | None:
@@ -1485,7 +1487,12 @@ def _coerce_csv_column(
     if kinds <= {"int", "decimal"}:
         scale = 0 if decimal_layout is None else decimal_layout[1]
         quantum = Decimal(1).scaleb(-scale)
-        return [None if text is None else Decimal(text.strip()).quantize(quantum) for text in raws]
+        return [
+            None
+            if text is None
+            else Decimal(text.strip()).quantize(quantum, context=_CSV_DECIMAL_CONTEXT)
+            for text in raws
+        ]
     return raws
 
 

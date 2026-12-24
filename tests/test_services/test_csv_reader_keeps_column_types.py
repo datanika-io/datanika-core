@@ -118,6 +118,27 @@ def test_csv_column_keeps_one_type_across_chunks(tmp_path):
     assert kinds <= {"Decimal"}
 
 
+def test_csv_decimal_keeps_precision_above_default_context(tmp_path):
+    """A decimal that fits Arrow decimal128 must load even past 28 digits.
+
+    On 98e895b, ``Decimal.quantize`` uses the process default precision of 28
+    and raises InvalidOperation for a 31-digit value.
+    """
+    value = "123456789012345678901234567890.12"
+    db_path = _load_csv(
+        tmp_path,
+        "precise.csv",
+        f"amount\n{value}\n",
+        "precise",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount FROM probe.precise").fetchone()
+    finally:
+        con.close()
+    assert Decimal(str(landed[0])) == Decimal(value)
+
+
 def test_csv_text_keeps_surrounding_spaces(tmp_path):
     """The previous pandas reader kept surrounding spaces and whitespace-only cells."""
     db_path = _load_csv(

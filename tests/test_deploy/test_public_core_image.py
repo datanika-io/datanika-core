@@ -31,7 +31,7 @@ PUBLIC_PACKAGE = "ghcr.io/datanika-io/datanika"
 PRIVATE_PACKAGE = "ghcr.io/datanika-io/datanika-core"
 # Immutable tag of the current core `dev` image. Not `dev`, not `latest`,
 # and not `bcf5751` (an April 2026 commit that shares a digest with `latest`).
-PINNED_TAG = "dev-8018326"
+PINNED_TAG = "dev-bb151ad"
 PINNED_IMAGE = f"{PUBLIC_PACKAGE}:{PINNED_TAG}"
 _FLOATING_TAGS = frozenset({"dev", "latest"})
 # `datanika` is a prefix of `datanika-core`, so a bare substring check cannot

@@ -316,7 +316,7 @@ def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> N
     """
     assert "ghcr.io/datanika-io/datanika-core" in readme
     assert "**private**" in readme
-    assert "ghcr.io/datanika-io/datanika:dev-21b827c" in readme
+    assert "ghcr.io/datanika-io/datanika:dev-8018326" in readme
     assert "docker compose up -d --build" in readme
     assert "Publishing this under a public GHCR package is tracked" not in readme
 
@@ -458,7 +458,7 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     """The public package may be pulled. The private package may not.
 
     An instruction to pull `datanika-core` would send a reader at a denied
-    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-21b827c`.
+    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-8018326`.
     """
     pull_lines = [
         line
@@ -469,4 +469,4 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     for line in pull_lines:
         assert "ghcr.io/datanika-io/datanika-core" not in line
         if "ghcr.io/datanika-io/datanika" in line:
-            assert "ghcr.io/datanika-io/datanika:dev-21b827c" in line
+            assert "ghcr.io/datanika-io/datanika:dev-8018326" in line

@@ -176,6 +176,33 @@ def test_new_filename_does_not_leave_the_old_table_as_the_model_source(upload_en
     assert second.status.value == "success", second.error_message
 
 
+def test_normalized_headers_survive_the_first_load(upload_env):
+    renamed = (
+        b"Order Id,Customer Id,Status,Order Amount,Ordered At\n1001,501,paid,19.99,2026-03-01\n"
+    )
+    _replace_file(upload_env, "orders.csv", renamed)
+    run = _run(upload_env)
+    assert run.status.value == "success", run.error_message
+    tables = _user_tables(upload_env["destination_path"])
+    assert "order_amount" in tables["orders"], tables
+    assert "order_id" in tables["orders"], tables
+
+
+def test_semicolon_headers_are_not_dropped_as_one_column(upload_env):
+    content = b"order_id;status;amount\n1001;paid;19.99\n"
+    env_upload = upload_env["upload"]
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": ";"}
+    upload_env["session"].flush()
+    _replace_file(upload_env, "orders.csv", content)
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": ";"}
+    upload_env["session"].flush()
+    run = _run(upload_env)
+    assert run.status.value == "success", run.error_message
+    tables = _user_tables(upload_env["destination_path"])
+    assert "amount" in tables["orders"], tables
+    assert "status" in tables["orders"], tables
+
+
 def test_same_name_rename_does_not_return_a_null_total_as_success(upload_env):
     first = _run(upload_env)
     assert first.status.value == "success", first.error_message

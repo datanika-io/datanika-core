@@ -1486,6 +1486,63 @@ def _csv_scan_delimiter(sep: str | None) -> str | None:
     return sep
 
 
+def _csv_record_token(
+    kinds: dict[str, set[str]],
+    decimals: dict[str, tuple[int, int]],
+    column: str,
+    text: str | None,
+) -> None:
+    """Add one scanned cell to the file-wide column kinds and decimal layout."""
+    if _csv_scan_missing(text):
+        return
+    kind = _csv_token_kind(text)
+    kinds[column].add(kind)
+    if kind not in {"int", "decimal"}:
+        return
+    value_digits, value_scale = _csv_decimal_parts(text)
+    prev_digits, prev_scale = decimals[column]
+    decimals[column] = (
+        max(prev_digits, value_digits),
+        max(prev_scale, value_scale),
+    )
+
+
+def _csv_scan_types_pandas(
+    handle,
+    sep: str,
+    encoding: str | None,
+) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
+    """Scan a multi-character delimiter the way pandas python-engine ``read_csv`` does.
+
+    ``csv.reader`` rejects a delimiter longer than one character. pandas treats
+    that value as a regular expression and falls back to the python engine.
+    Chunked reads keep the scan from holding the whole file.
+    """
+    import pandas as pd
+
+    pandas_kwargs: dict = {
+        "dtype": str,
+        "sep": sep,
+        "engine": "python",
+        "chunksize": 1000,
+        "encoding": encoding or _csv_scan_encoding(encoding),
+    }
+    kinds: dict[str, set[str]] = {}
+    decimals: dict[str, tuple[int, int]] = {}
+    columns: list[str] | None = None
+    for chunk in pd.read_csv(handle, **pandas_kwargs):
+        if columns is None:
+            columns = [str(column) for column in chunk.columns]
+            kinds = {column: set() for column in columns}
+            decimals = {column: (1, 0) for column in columns}
+        for column in columns:
+            for value in chunk[column].tolist():
+                _csv_record_token(kinds, decimals, column, _csv_raw_text(value))
+    if columns is None:
+        return {}, {}
+    return kinds, decimals
+
+
 def _csv_raise_field_limit() -> int:
     """Lift the stdlib field cap so the scan can read what pandas already reads."""
     previous = csv.field_size_limit()
@@ -1554,15 +1611,19 @@ def _csv_scan_types(
 ) -> tuple[dict[str, set[str]], dict[str, tuple[int, int]]]:
     """Collect file-wide token kinds and decimal layout without holding every row.
 
-    The scan walks the file as text. It does not call ``pd.read_csv``, so a
-    mid-flight cancel that counts chunked pandas reads still sees the first
-    load chunk before the second (SPEC_RUN_CANCELLATION §7 2b).
+    The scan walks the file as text. It does not call ``pd.read_csv`` for a
+    one-character delimiter, so a mid-flight cancel that counts chunked pandas
+    reads still sees the first load chunk before the second
+    (SPEC_RUN_CANCELLATION §7 2b). A delimiter longer than one character cannot
+    go through ``csv.reader``; that scan uses chunked pandas instead.
     """
+    delimiter = _csv_scan_delimiter(sep)
+    if delimiter is not None and len(delimiter) != 1:
+        return _csv_scan_types_pandas(handle, delimiter, encoding)
     stream, wrapper = _csv_text_stream(handle, encoding)
     previous_limit = _csv_raise_field_limit()
     try:
         reader_kwargs: dict = {}
-        delimiter = _csv_scan_delimiter(sep)
         if delimiter:
             reader_kwargs["delimiter"] = delimiter
         reader = csv.reader(stream, **reader_kwargs)
@@ -1583,19 +1644,7 @@ def _csv_scan_types(
             offset = max(0, len(row) - len(columns))
             for index, column in enumerate(columns):
                 value = row[index + offset] if index + offset < len(row) else None
-                text = _csv_raw_text(value)
-                if _csv_scan_missing(text):
-                    continue
-                kind = _csv_token_kind(text)
-                kinds[column].add(kind)
-                if kind not in {"int", "decimal"}:
-                    continue
-                value_digits, value_scale = _csv_decimal_parts(text)
-                prev_digits, prev_scale = decimals[column]
-                decimals[column] = (
-                    max(prev_digits, value_digits),
-                    max(prev_scale, value_scale),
-                )
+                _csv_record_token(kinds, decimals, column, _csv_raw_text(value))
         return kinds, decimals
     finally:
         csv.field_size_limit(previous_limit)

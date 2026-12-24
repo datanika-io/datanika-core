@@ -12,8 +12,10 @@ from pathlib import Path
 import duckdb
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import select
 
 from datanika.config import settings
+from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.connection import Connection, ConnectionDirection, ConnectionType
 from datanika.models.dependency import NodeType
 from datanika.models.upload import Upload, UploadStatus
@@ -21,7 +23,11 @@ from datanika.models.user import Organization
 from datanika.services.encryption import EncryptionService
 from datanika.services.execution_service import ExecutionService
 from datanika.services.file_upload_service import FileUploadService
-from datanika.tasks.upload_tasks import run_upload
+from datanika.tasks.upload_tasks import (
+    _previous_upload_table,
+    _sync_catalog_after_upload,
+    run_upload,
+)
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "docs" / "fixtures" / "first-run"
 _ORDERS = (_FIXTURES / "orders.csv").read_bytes()
@@ -116,6 +122,7 @@ def upload_env(db_session, tmp_path, monkeypatch):
     return {
         "org": org,
         "source": source,
+        "destination": destination,
         "upload": upload,
         "files": files,
         "encryption": encryption,
@@ -211,6 +218,118 @@ def test_same_name_rename_does_not_return_a_null_total_as_success(upload_env):
     second = _run(upload_env)
     tables = _user_tables(upload_env["destination_path"])
 
+    assert second.status.value == "success", second.error_message
+    assert "order_amount" in tables["orders"], tables
+    _assert_old_amount_query_fails(upload_env["destination_path"])
+
+
+def _drop_stored_table_name(env) -> None:
+    config = dict(env["upload"].dlt_config or {})
+    config.pop("table_name", None)
+    env["upload"].dlt_config = config
+    env["session"].flush()
+
+
+def test_shared_dataset_sync_does_not_steal_this_upload_table(upload_env):
+    first = _run(upload_env)
+    assert first.status.value == "success", first.error_message
+
+    other = Upload(
+        org_id=upload_env["org"].id,
+        name="Other Shared Upload",
+        source_connection_id=upload_env["source"].id,
+        destination_connection_id=upload_env["destination"].id,
+        dlt_config={"table_name": "customers"},
+        status=UploadStatus.DRAFT,
+    )
+    upload_env["session"].add(other)
+    upload_env["session"].flush()
+    destination_config = upload_env["encryption"].decrypt(
+        upload_env["destination"].config_encrypted
+    )
+    _sync_catalog_after_upload(
+        upload_env["session"],
+        upload_env["org"].id,
+        other,
+        upload_env["destination"],
+        destination_config,
+        "first_run_orders",
+    )
+    stolen = (
+        upload_env["session"]
+        .scalars(
+            select(CatalogEntry).where(
+                CatalogEntry.org_id == upload_env["org"].id,
+                CatalogEntry.table_name == "orders",
+                CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+                CatalogEntry.deleted_at.is_(None),
+            )
+        )
+        .one()
+    )
+    assert stolen.origin_id == upload_env["upload"].id
+
+    _drop_stored_table_name(upload_env)
+    _replace_file(upload_env, "orders_schema_change.csv", _SCHEMA_CHANGE)
+    second = _run(upload_env)
+    tables = _user_tables(upload_env["destination_path"])
+
+    assert "orders" in tables, tables
+    assert "order_amount" in tables["orders"], tables
+    assert "orders_schema_change" not in tables, tables
+    _assert_old_amount_query_fails(upload_env["destination_path"])
+    assert second.status.value == "success", second.error_message
+
+
+def test_clickhouse_catalog_prefix_is_not_the_loader_table_name(upload_env):
+    first = _run(upload_env)
+    assert first.status.value == "success", first.error_message
+    entry = (
+        upload_env["session"]
+        .scalars(
+            select(CatalogEntry).where(
+                CatalogEntry.org_id == upload_env["org"].id,
+                CatalogEntry.origin_id == upload_env["upload"].id,
+                CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+                CatalogEntry.deleted_at.is_(None),
+            )
+        )
+        .one()
+    )
+    entry.table_name = "first_run_orders___orders"
+    upload_env["session"].flush()
+
+    previous = _previous_upload_table(
+        upload_env["session"],
+        upload_env["org"].id,
+        upload_env["upload"].id,
+        destination_type=ConnectionType.CLICKHOUSE,
+        dataset_name="first_run_orders",
+    )
+    assert previous == "orders"
+
+
+def test_multi_character_delimiter_still_drops_removed_columns(upload_env):
+    content = b"order_id::status::amount\n1001::paid::19.99\n"
+    env_upload = upload_env["upload"]
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": "::"}
+    upload_env["session"].flush()
+    _replace_file(upload_env, "orders.csv", content)
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": "::"}
+    upload_env["session"].flush()
+    first = _run(upload_env)
+    assert first.status.value == "success", first.error_message
+    tables = _user_tables(upload_env["destination_path"])
+    assert "amount" in tables["orders"], tables
+
+    renamed = b"order_id::status::order_amount\n1001::paid::19.99\n"
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": "::"}
+    upload_env["session"].flush()
+    _replace_file(upload_env, "orders.csv", renamed)
+    env_upload.dlt_config = {**(env_upload.dlt_config or {}), "delimiter": "::"}
+    upload_env["session"].flush()
+    second = _run(upload_env)
+    tables = _user_tables(upload_env["destination_path"])
     assert second.status.value == "success", second.error_message
     assert "order_amount" in tables["orders"], tables
     _assert_old_amount_query_fails(upload_env["destination_path"])

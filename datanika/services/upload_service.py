@@ -192,13 +192,17 @@ class UploadService:
         )
 
         if "dlt_config" in kwargs:
-            self.validate_upload_config(kwargs["dlt_config"])
+            incoming = dict(kwargs["dlt_config"] or {})
+            previous = upload.dlt_config or {}
+            # The structured form never writes table_name. A save that omitted
+            # it would drop the table a CSV replacement must keep (core#1796).
+            if "table_name" not in incoming and previous.get("table_name"):
+                incoming["table_name"] = previous["table_name"]
+            self.validate_upload_config(incoming)
             source = self._conn_svc.get_connection(session, org_id, upload.source_connection_id)
             if source is not None:
-                self._refuse_a_cursor_that_would_not_advance(
-                    source.connection_type.value, kwargs["dlt_config"]
-                )
-            upload.dlt_config = kwargs["dlt_config"]
+                self._refuse_a_cursor_that_would_not_advance(source.connection_type.value, incoming)
+            upload.dlt_config = incoming
         if "name" in kwargs:
             validate_upload_name(kwargs["name"])
             upload.name = kwargs["name"]

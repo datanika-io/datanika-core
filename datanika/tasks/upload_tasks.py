@@ -1,11 +1,11 @@
 """Upload execution Celery tasks."""
 
-import csv
 import logging
 import os
 import traceback
 from pathlib import Path, PurePosixPath
 
+import pandas as pd
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,11 @@ from datanika.models.connection import Connection, ConnectionType
 from datanika.models.dependency import NodeType
 from datanika.models.run import CatalogSyncVerdict, RunStatus
 from datanika.models.upload import Upload, UploadMode, UploadStatus
-from datanika.services.catalog_service import CatalogService, dbt_sources_for_entries
+from datanika.services.catalog_service import (
+    CLICKHOUSE_DATASET_TABLE_SEPARATOR,
+    CatalogService,
+    dbt_sources_for_entries,
+)
 from datanika.services.connection_service import _build_sa_url, get_org_connection
 from datanika.services.dbt_project import DbtProjectService
 from datanika.services.dlt_runner import (
@@ -62,7 +66,46 @@ def _dlt_identifier(name: str) -> str:
     return NamingConvention().normalize_identifier(name)
 
 
-def _previous_upload_table(session: Session, org_id: int, upload_id: int) -> str | None:
+def _loader_table_name(
+    catalog_name: str,
+    destination_type: ConnectionType | None = None,
+    dataset_name: str | None = None,
+) -> str:
+    """dlt table name for a catalogued destination table.
+
+    ClickHouse catalogues ``<dataset>___<table>`` because that is the name
+    queries use (core#1397). The loader and column drop need the unprefixed
+    name dlt was given.
+    """
+    name = str(catalog_name)
+    if destination_type == ConnectionType.CLICKHOUSE and dataset_name:
+        prefix = f"{dataset_name}{CLICKHOUSE_DATASET_TABLE_SEPARATOR}"
+        if name.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
+def _catalog_name_matches_loader_table(
+    catalog_name: str,
+    loader_table: str,
+    destination_type: ConnectionType,
+    dataset_name: str,
+) -> bool:
+    loader = _dlt_identifier(loader_table)
+    catalog_loader = _dlt_identifier(
+        _loader_table_name(catalog_name, destination_type, dataset_name)
+    )
+    return catalog_loader == loader
+
+
+def _previous_upload_table(
+    session: Session,
+    org_id: int,
+    upload_id: int,
+    *,
+    destination_type: ConnectionType | None = None,
+    dataset_name: str | None = None,
+) -> str | None:
     """The one table this upload already catalogued, if it has exactly one."""
     rows = session.scalars(
         select(CatalogEntry.table_name).where(
@@ -73,7 +116,9 @@ def _previous_upload_table(session: Session, org_id: int, upload_id: int) -> str
             CatalogEntry.deleted_at.is_(None),
         )
     ).all()
-    names = sorted({str(name) for name in rows if name})
+    names = sorted(
+        {_loader_table_name(str(name), destination_type, dataset_name) for name in rows if name}
+    )
     if len(names) == 1:
         return names[0]
     return None
@@ -109,10 +154,10 @@ def _csv_header_columns(
     encoding: str = "utf-8-sig",
 ) -> list[str]:
     path = Path(extracted_dir) / Path(original_name).name
-    with path.open(newline="", encoding=encoding) as handle:
-        reader = csv.reader(handle, delimiter=delimiter)
-        header = next(reader, [])
-    return [_dlt_identifier(name.strip()) for name in header if name.strip()]
+    # Same reader as the loader: pandas accepts a multi-character separator,
+    # which ``csv.reader`` rejects after the rows have already landed.
+    frame = pd.read_csv(path, sep=delimiter, encoding=encoding, nrows=0)
+    return [_dlt_identifier(str(name).strip()) for name in frame.columns if str(name).strip()]
 
 
 def drop_replaced_file_columns(
@@ -221,6 +266,22 @@ def _sync_catalog_after_upload(
     else:
         schema_name = dataset_name
         tables = catalog_svc.introspect_tables(sa_url, schema_name=dataset_name)
+
+    # A shared BigQuery / Snowflake / Databricks dataset holds every upload's
+    # tables. Cataloguing the whole schema reassigns origin_id to whoever ran
+    # last, and a later CSV replacement then misses its previous table.
+    written = (upload.dlt_config or {}).get("table_name")
+    if written:
+        tables = [
+            tbl
+            for tbl in tables
+            if _catalog_name_matches_loader_table(
+                tbl["table_name"],
+                str(written),
+                dst_conn.connection_type,
+                dataset_name,
+            )
+        ]
 
     for tbl in tables:
         catalog_svc.upsert_entry(
@@ -466,7 +527,13 @@ def run_upload(
                     resolved = resolve_uploaded_file_table_name(
                         configured_table_name=upload.dlt_config.get("table_name"),
                         original_name=uploaded_file.original_name,
-                        previous_table_name=_previous_upload_table(session, org_id, upload.id),
+                        previous_table_name=_previous_upload_table(
+                            session,
+                            org_id,
+                            upload.id,
+                            destination_type=dst_conn.connection_type,
+                            dataset_name=dataset_name,
+                        ),
                     )
                     if resolved:
                         dlt_config["table_name"] = resolved

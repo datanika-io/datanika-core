@@ -682,3 +682,37 @@ def test_csv_integer_beyond_python_digit_limit_still_loads(tmp_path):
         con.close()
     assert str(landed[0]) == "9" * 4301
     assert landed[1] == "paid"
+
+
+def test_csv_multi_character_delimiter_keeps_scanned_decimal_type(tmp_path):
+    """A delimiter longer than one character must still type-scan and load.
+
+    On 2601e64 delimiter ``::`` failed extract with
+    ``TypeError: "delimiter" must be a 1-character string``. ``csv.reader``
+    rejects that delimiter. pandas 2.3.3 ``read_csv(..., sep="::")`` parses
+    the columns. Control comma delimiter still landed ``amount`` as
+    ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "comma",
+        "amounts.csv",
+        "amount,note\n5.50,paid\n",
+        "amounts",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    db_path = _load_csv(
+        tmp_path / "multi",
+        "amounts.csv",
+        "amount::note\n5.50::paid\n",
+        "amounts",
+        delimiter="::",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(db_path, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "paid"

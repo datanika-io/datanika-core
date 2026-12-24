@@ -1,0 +1,157 @@
+name: QA first-run walk of pinned Core image
+
+# One-shot walk of docker-compose.core.yml on a clean GitHub-hosted runner.
+# Local Docker stays off. This workflow is not a required check and is not
+# merged by this round. The pin is read from docker-compose.core.yml.
+
+on:
+  push:
+    branches:
+      - cursor/772-first-run-walk-088d
+
+jobs:
+  first-run-walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Record the runner
+        run: |
+          echo "runner_name=${RUNNER_NAME:-unknown}"
+          echo "runner_os=${RUNNER_OS:-unknown}"
+          echo "github_sha=${GITHUB_SHA}"
+          uname -a
+          docker version
+          docker compose version
+
+      - name: Refuse a leftover GHCR login
+        run: |
+          docker logout ghcr.io || true
+          if [ -f "${HOME}/.docker/config.json" ] && grep -q ghcr.io "${HOME}/.docker/config.json"; then
+            echo "::error::a GHCR credential is still present; this pull would not be anonymous"
+            exit 1
+          fi
+
+      - name: Read the pinned image from Compose
+        id: pin
+        run: |
+          PIN=$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("docker-compose.core.yml").read_text(encoding="utf-8")
+          images = {
+              img
+              for img in re.findall(r"ghcr\.io/datanika-io/datanika:[A-Za-z0-9._-]+", text)
+              if not img.startswith("ghcr.io/datanika-io/datanika-core:")
+          }
+          if len(images) != 1:
+              raise SystemExit(f"expected one pinned public image, found {sorted(images)}")
+          image = images.pop()
+          tag = image.rsplit(":", 1)[1]
+          if tag in {"dev", "latest", "bcf5751"}:
+              raise SystemExit(f"refusing floating or rejected pin {tag}")
+          print(image)
+          PY
+          )
+          echo "image=${PIN}" >> "$GITHUB_OUTPUT"
+          echo "Pinned image: ${PIN}"
+
+      - name: Anonymous pull of the pinned image
+        run: |
+          docker pull "${{ steps.pin.outputs.image }}"
+          docker image inspect "${{ steps.pin.outputs.image }}" --format 'pulled tags={{.RepoTags}} digest={{index .RepoDigests 0}} created={{.Created}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}'
+
+      - name: Write a throwaway .env
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib, secrets
+          src = pathlib.Path(".env.example").read_text(encoding="utf-8")
+          pg = secrets.token_urlsafe(18)
+          rd = secrets.token_urlsafe(18)
+          sk = secrets.token_urlsafe(32)
+          fk = base64.urlsafe_b64encode(os.urandom(32)).decode()
+          repl = {
+              "change-me-to-a-strong-password": None,
+              "change-me-to-a-random-secret-key": sk,
+              "change-me-generate-with-fernet": fk,
+          }
+          out = []
+          for line in src.splitlines():
+              if line.startswith("POSTGRES_PASSWORD="):
+                  out.append(f"POSTGRES_PASSWORD={pg}")
+              elif line.startswith("DATABASE_URL="):
+                  out.append(f"DATABASE_URL=postgresql+asyncpg://datanika:{pg}@postgres:5432/datanika")
+              elif line.startswith("DATABASE_URL_SYNC="):
+                  out.append(f"DATABASE_URL_SYNC=postgresql://datanika:{pg}@postgres:5432/datanika")
+              elif line.startswith("REDIS_PASSWORD="):
+                  out.append(f"REDIS_PASSWORD={rd}")
+              elif line.startswith("REDIS_URL="):
+                  out.append(f"REDIS_URL=redis://:{rd}@redis:6379/0")
+              elif line.startswith("SECRET_KEY="):
+                  out.append(f"SECRET_KEY={sk}")
+              elif line.startswith("CREDENTIAL_ENCRYPTION_KEY="):
+                  out.append(f"CREDENTIAL_ENCRYPTION_KEY={fk}")
+              else:
+                  out.append(line)
+          pathlib.Path(".env").write_text("\n".join(out) + "\n", encoding="utf-8")
+          print("wrote .env with generated throwaway secrets")
+          PY
+
+      - name: Start the pinned Compose stack
+        run: |
+          docker compose -f docker-compose.core.yml up -d
+          docker compose -f docker-compose.core.yml ps
+
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz >/dev/null && curl -fsS http://127.0.0.1:3000 >/dev/null; then
+              echo "healthy after ${i} attempts"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "stack did not become healthy"
+          docker compose -f docker-compose.core.yml ps
+          docker compose -f docker-compose.core.yml logs --tail=200
+          exit 1
+
+      - name: Prove the running app is the pinned image
+        run: |
+          IMAGE=$(docker inspect datanika-app --format '{{.Config.Image}}')
+          echo "running_image=${IMAGE}"
+          test "${IMAGE}" = "${{ steps.pin.outputs.image }}"
+          docker inspect datanika-app --format 'container_image={{.Config.Image}} image_id={{.Image}}'
+          docker image inspect "${{ steps.pin.outputs.image }}" --format 'digest={{index .RepoDigests 0}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}'
+          docker exec datanika-app /app/.venv/bin/python -c "from datanika.services.onboarding import load_checklist_for_org; import inspect; print(inspect.getsource(load_checklist_for_org))"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright
+        run: |
+          npm init -y >/dev/null
+          npm install playwright@1.47.0
+          npx playwright install --with-deps chromium
+
+      - name: Walk the first-run path
+        run: node scripts/qa_first_run_walk.mjs
+        env:
+          DATANIKA_WALK_BASE: http://127.0.0.1:3000
+          DATANIKA_WALK_API: http://127.0.0.1:8000
+          DATANIKA_WALK_OUT: walk-artifacts
+
+      - name: Upload walk artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-run-walk
+          path: walk-artifacts
+          if-no-files-found: warn
+
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.core.yml logs --tail=300

@@ -1507,25 +1507,67 @@ def _csv_record_token(
     )
 
 
+def _csv_split_whitespace_line(line: str) -> list[str]:
+    """Split one line the way pandas 2.3.3 C engine does for separator ``\\s+``.
+
+    pandas keeps ``\\s+`` on the C engine, so a quoted field stays together and
+    the quotes are stripped. A quote that does not start the field is literal.
+    ``line.split()`` would treat spaces inside quotes as separators.
+    """
+    fields: list[str] = []
+    index = 0
+    length = len(line)
+    while index < length:
+        while index < length and line[index].isspace():
+            index += 1
+        if index >= length:
+            break
+        chars: list[str] = []
+        if line[index] == '"':
+            index += 1
+            while index < length:
+                if line[index] == '"':
+                    if index + 1 < length and line[index + 1] == '"':
+                        chars.append('"')
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                chars.append(line[index])
+                index += 1
+            while index < length and not line[index].isspace():
+                chars.append(line[index])
+                index += 1
+        else:
+            while index < length and not line[index].isspace():
+                chars.append(line[index])
+                index += 1
+        fields.append("".join(chars))
+    return fields
+
+
 def _csv_split_pandas_line(line: str, sep: str) -> list[str]:
     """Split one line the way pandas 2.3.3 ``read_csv`` does for this separator.
 
-    pandas treats ``\\s+`` as whitespace and every other separator longer than
-    one character as a regular expression. Regex separators ignore quoting, so
-    a quoted cell can still split and the quote characters stay in the fields.
+    pandas treats ``\\s+`` as whitespace on the C engine, which honors quoting.
+    Every other separator longer than one character is a regular expression.
+    Regex separators ignore quoting, so a quoted cell can still split and the
+    quote characters stay in the fields.
     """
     if sep == r"\s+":
-        return line.split()
+        return _csv_split_whitespace_line(line)
     return re.split(sep, line)
 
 
 def _csv_iter_multichar_rows(stream, sep: str) -> Iterator[list[str]]:
     """Yield CSV rows for a delimiter longer than one character.
 
-    ``csv.reader`` rejects that delimiter. pandas splits each line and does
-    not keep a quoted newline inside one field. This walk stays on the text
-    stream and does not call ``pd.read_csv``, so a mid-flight cancel that
-    counts chunked pandas reads still sees the first load chunk first.
+    ``csv.reader`` rejects that delimiter. pandas splits each line. ``\\s+``
+    stays on the C engine and keeps a quoted field together. Other
+    multi-character separators are regular expressions and ignore quoting.
+    This walk stays on the text stream and does not call ``pd.read_csv``, so
+    a mid-flight cancel that counts chunked pandas reads still sees the first
+    load chunk first.
     """
     for raw in stream:
         line = raw.rstrip("\r\n")

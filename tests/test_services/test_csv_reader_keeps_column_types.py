@@ -838,3 +838,71 @@ def test_csv_zero_width_regex_delimiter_follows_pandas_split(tmp_path):
     values = {str(value) for value in landed}
     assert "1" in values
     assert "2" in values
+
+
+def test_csv_whitespace_delimiter_quoted_fields_follow_pandas(tmp_path):
+    r"""Delimiter ``\s+`` uses the pandas C engine, which keeps a quoted field.
+
+    On fa12480 the scan split with ``line.split()`` and treated spaces inside
+    quotes as separators. pandas 2.3.3 kept the quoted field and stripped the
+    quotes, so ``amount`` landed as ``VARCHAR``. Control unquoted ``\s+``
+    still landed ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "plain",
+        "amounts.csv",
+        "amount note\n5.50 paid\n6.50 unpaid\n",
+        "amounts",
+        delimiter=r"\s+",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    quoted_note = _load_csv(
+        tmp_path / "quoted_note",
+        "amounts.csv",
+        'amount note\n5.50 "paid ok"\n',
+        "amounts",
+        delimiter=r"\s+",
+    )
+    con = duckdb.connect(quoted_note, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(quoted_note, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "paid ok"
+
+    quoted_decimal = _load_csv(
+        tmp_path / "quoted_decimal",
+        "amounts.csv",
+        'amount note\n"5.50" paid\n',
+        "amounts",
+        delimiter=r"\s+",
+    )
+    con = duckdb.connect(quoted_decimal, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(quoted_decimal, "amounts", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "paid"
+
+    quoted_header = _load_csv(
+        tmp_path / "quoted_header",
+        "amounts.csv",
+        '"order amount" note\n5.50 paid\n',
+        "amounts",
+        delimiter=r"\s+",
+    )
+    con = duckdb.connect(quoted_header, read_only=True)
+    try:
+        columns = [row[0] for row in con.execute("DESCRIBE probe.amounts").fetchall()]
+        landed = con.execute("SELECT order_amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert "order_amount" in columns
+    assert _column_type(quoted_header, "amounts", "order_amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "paid"

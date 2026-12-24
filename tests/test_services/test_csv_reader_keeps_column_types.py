@@ -9,6 +9,7 @@ into DuckDB and reads the destination back.
 from __future__ import annotations
 
 import gc
+import io
 import weakref
 from decimal import Decimal
 from unittest.mock import patch
@@ -17,7 +18,7 @@ import pandas as pd
 import pytest
 
 from datanika.services import dlt_runner
-from datanika.services.dlt_runner import DltRunnerService
+from datanika.services.dlt_runner import DltRunnerService, _csv_scan_types
 
 duckdb = pytest.importorskip("duckdb", reason="CSV type probes assert against a real DuckDB")
 
@@ -716,3 +717,124 @@ def test_csv_multi_character_delimiter_keeps_scanned_decimal_type(tmp_path):
     assert _column_type(db_path, "amounts", "amount").upper().startswith("DECIMAL")
     assert Decimal(str(landed[0])) == Decimal("5.50")
     assert landed[1] == "paid"
+
+
+def test_csv_multi_character_quoted_fields_follow_pandas(tmp_path):
+    """Quoted cells on a regex delimiter must match pandas, including the quotes.
+
+    On e4cd758 the scan stripped quotes and kept ``paid::ok`` in one field.
+    pandas 2.3.3 ``sep="::"`` split that quoted cell and kept the quote
+    characters, so coercion raised ``decimal.ConversionSyntax``. Control
+    unquoted ``::`` still landed ``amount`` as ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "plain",
+        "amounts.csv",
+        "amount::note\n5.50::paid\n",
+        "amounts",
+        delimiter="::",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    quoted_delim = _load_csv(
+        tmp_path / "quoted_delim",
+        "amounts.csv",
+        'amount::note\n5.50::"paid::ok"\n',
+        "amounts",
+        delimiter="::",
+    )
+    con = duckdb.connect(quoted_delim, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert landed == ('"paid', 'ok"')
+
+    quoted_decimal = _load_csv(
+        tmp_path / "quoted_decimal",
+        "amounts.csv",
+        'amount::note\n"5.50"::paid\n',
+        "amounts",
+        delimiter="::",
+    )
+    con = duckdb.connect(quoted_decimal, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(quoted_decimal, "amounts", "amount").upper() == "VARCHAR"
+    assert landed == ('"5.50"', "paid")
+
+
+def test_csv_whitespace_and_regex_delimiters_keep_scanned_decimal_type(tmp_path):
+    """``\\s+`` and ``:+`` must type-scan the same columns pandas loads.
+
+    On e4cd758 those scans did not yield the pandas rows, and ``amount``
+    landed as ``VARCHAR``. Control comma delimiter still landed
+    ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "comma",
+        "amounts.csv",
+        "amount,note\n5.50,paid\n",
+        "amounts",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    spaces = _load_csv(
+        tmp_path / "spaces",
+        "amounts.csv",
+        "amount  note\n5.50  paid\n",
+        "amounts",
+        delimiter=r"\s+",
+    )
+    assert _column_type(spaces, "amounts", "amount").upper().startswith("DECIMAL")
+
+    colons = _load_csv(
+        tmp_path / "colons",
+        "amounts.csv",
+        "amount:::note\n5.50:::paid\n",
+        "amounts",
+        delimiter=":+",
+    )
+    assert _column_type(colons, "amounts", "amount").upper().startswith("DECIMAL")
+
+
+def test_csv_zero_width_regex_delimiter_follows_pandas_split(tmp_path):
+    """Delimiter ``||`` is a zero-width regex. The scan must split like pandas.
+
+    On e4cd758 the scan ignored that match and never split the file. pandas
+    2.3.3 split every character. Control delimiter ``::`` still landed
+    ``amount`` as ``DECIMAL(3,2)``.
+    """
+    control_db = _load_csv(
+        tmp_path / "plain",
+        "amounts.csv",
+        "amount::note\n5.50::paid\n",
+        "amounts",
+        delimiter="::",
+    )
+    assert _column_type(control_db, "amounts", "amount").upper().startswith("DECIMAL")
+
+    kinds, _layouts = _csv_scan_types(io.BytesIO(b"a||b\n1||2\n"), sep="||")
+    assert "a" in kinds
+    assert "b" in kinds
+
+    db_path = _load_csv(
+        tmp_path / "pipes",
+        "amounts.csv",
+        "a||b\n1||2\n",
+        "amounts",
+        delimiter="||",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        columns = [row[0] for row in con.execute("DESCRIBE probe.amounts").fetchall()]
+        landed = con.execute("SELECT * FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert "a" in columns
+    assert "b" in columns
+    values = {str(value) for value in landed}
+    assert "1" in values
+    assert "2" in values

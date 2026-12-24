@@ -12,6 +12,7 @@ import base64
 import hashlib
 import pathlib
 import sys
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -274,6 +275,32 @@ class TestConsentAndToken:
                 json={"client_id": "mcp_x"},
             )
         assert r.status_code == 401
+
+    async def test_consent_reads_the_account_stamp(self, app, wired, db_session, jwt, user):
+        from datanika.models.mcp_oauth import OAuthGrant
+
+        user.password_changed_at = datetime.now(UTC) + timedelta(minutes=5)
+        db_session.flush()
+        _verifier, challenge = _pkce()
+        with patch("datanika.services.mcp_oauth_routes.settings.secret_key", _SECRET):
+            async with await _client(app) as c:
+                reg = await c.post(
+                    "/oauth/register",
+                    json={"client_name": "Claude.ai", "redirect_uris": [_REDIRECT]},
+                )
+                r = await c.post(
+                    "/api/oauth/consent",
+                    headers={"Authorization": f"Bearer {jwt}"},
+                    json={
+                        "client_id": reg.json()["client_id"],
+                        "redirect_uri": _REDIRECT,
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                    },
+                )
+
+        assert r.status_code == 401
+        assert db_session.query(OAuthGrant).count() == 0
 
     async def test_full_flow_issues_a_token(self, app, wired, jwt):
         with patch("datanika.services.mcp_oauth_routes.settings.secret_key", _SECRET):

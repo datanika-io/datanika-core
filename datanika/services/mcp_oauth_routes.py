@@ -23,6 +23,7 @@ from starlette.routing import Route
 from datanika.config import settings
 from datanika.services.auth import AuthService
 from datanika.services.mcp_oauth import McpOAuthError, McpOAuthService
+from datanika.services.user_service import UserService
 
 _CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -191,14 +192,23 @@ async def consent(request: Request) -> Response:
     if auth[:7].lower() != "bearer ":
         return JSONResponse({"error": "unauthorized"}, status_code=401)
 
-    claims = AuthService(settings.secret_key).decode_token(auth[7:].strip(), expected_type="access")
+    auth_svc = AuthService(settings.secret_key)
+    claims = auth_svc.decode_token(auth[7:].strip(), expected_type="access")
     if not claims:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
 
     payload = await _body_params(request)
     svc = _service()
+    users = UserService(auth_svc)
 
     with _get_session() as session:
+        user = users.get_user(session, int(claims.get("user_id", 0)))
+        if (
+            user is None
+            or not user.is_active
+            or users.token_issued_before_password_change(user, claims)
+        ):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
             _grant, code = svc.grant_consent(
                 session,

@@ -31,7 +31,7 @@ PUBLIC_PACKAGE = "ghcr.io/datanika-io/datanika"
 PRIVATE_PACKAGE = "ghcr.io/datanika-io/datanika-core"
 # Immutable tag of the current core `dev` image. Not `dev`, not `latest`,
 # and not `bcf5751` (an April 2026 commit that shares a digest with `latest`).
-PINNED_TAG = "dev-21b827c"
+PINNED_TAG = "dev-8018326"
 PINNED_IMAGE = f"{PUBLIC_PACKAGE}:{PINNED_TAG}"
 _FLOATING_TAGS = frozenset({"dev", "latest"})
 # `datanika` is a prefix of `datanika-core`, so a bare substring check cannot
@@ -160,6 +160,19 @@ def test_the_core_publish_workflow_has_no_paths_filter():
     assert "paths" not in push
     assert "dev" in (push.get("branches") or [])
     assert "master" in (push.get("branches") or [])
+
+
+def test_the_core_publish_workflow_writes_latest_only_on_master():
+    """`latest` on the public package is a master tag. A `dev` push writes
+    `:dev` and `:dev-<short-sha>` only. Until the first master publish of
+    this package, `latest` is not that master image."""
+    job = _job(_load(CORE_PUSH), "build-push-core")
+    tags_run = next(str(step.get("run") or "") for step in job["steps"] if step.get("id") == "tags")
+    assert 'TAGS="${REPO}:latest,${REPO}:${SHORT_SHA}"' in tags_run
+    else_block = tags_run.split("else", 1)[1]
+    assert ":latest" not in else_block
+    assert ":dev" in else_block
+    assert ":dev-${SHORT_SHA}" in else_block
 
 
 # ---------------------------------------------------------------------------------

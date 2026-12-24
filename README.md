@@ -85,7 +85,7 @@ The public core-only image is `ghcr.io/datanika-io/datanika`. Pin the immutable
 tag below. Do not pin `dev` or `latest`.
 
 ```bash
-docker pull ghcr.io/datanika-io/datanika:dev-21b827c
+docker pull ghcr.io/datanika-io/datanika:dev-8018326
 cp .env.example .env
 # Edit .env with your settings
 docker compose -f docker-compose.core.yml up -d

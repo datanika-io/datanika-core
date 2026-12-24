@@ -50,13 +50,17 @@
 **Pull the pinned core-only image:**
 
 ```bash
-docker pull ghcr.io/datanika-io/datanika:dev-21b827c
+docker pull ghcr.io/datanika-io/datanika:dev-8018326
 docker compose -f docker-compose.core.yml up -d
 ```
 
-`dev-21b827c` is an immutable tag of the core `dev` image. Do not pin `dev` or
+`dev-8018326` is an immutable tag of the core `dev` image. Do not pin `dev` or
 `latest`. There is no `v*` tag on this package yet: the publish workflow landed
 after `v0.3.1`.
+
+`latest` on this package is written only on a push to `master`. A correct
+`latest` is that last master publish. This package has not been published from
+`master` yet. Do not pin `latest`.
 
 **Clone-and-build stays supported:**
 
@@ -71,7 +75,7 @@ cd .. && docker compose -f datanika/docker-compose.yml up -d --build
 | `Affected: < v0.1.0 · Patched: v0.1.0` in a security advisory, instead of a commit SHA | ✅ |
 | a changelog generated from merged PR titles | ✅ |
 | the `awesome-selfhosted-data` 4-month eligibility clock, started at the first tag | ✅ |
-| `docker pull ghcr.io/datanika-io/datanika:dev-21b827c` | ✅ |
+| `docker pull ghcr.io/datanika-io/datanika:dev-8018326` | ✅ |
 | `docker pull ghcr.io/datanika-io/datanika-core:v0.3.1` | ❌ that package stays private |
 
 **Why there are two packages.** GHCR visibility is per **package**, not per tag.

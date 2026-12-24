@@ -1535,8 +1535,13 @@ def read_csv_preserving_decimals(
     pandas infers ``5.50`` as float64. DuckDB then stores DOUBLE, and
     ``sum(amount)`` for the first-run fixture prints ``89.99999999999999``
     instead of ``90.00`` (core#1800). The file is read as text, each column is
-    coerced to one type across every chunk, and each chunk is yielded as a
-    DataFrame so dlt keeps the scale the file wrote.
+    coerced to one type across the whole file, and each load chunk is yielded
+    as a DataFrame so dlt keeps the scale the file wrote.
+
+    The type scan is one unchunked read. Mid-flight cancel counts chunked
+    reads as load chunks (SPEC_RUN_CANCELLATION §7 2b). A chunked scan would
+    consume those reads before the first load chunk is yielded, and a cancel
+    after the first chunk would leave the destination empty.
     """
     import pandas as pd
 
@@ -1546,13 +1551,9 @@ def read_csv_preserving_decimals(
     if encoding:
         pandas_kwargs["encoding"] = encoding
     for file_obj in items:
-        column_kinds: dict[str, set[str]] = {}
-        decimal_layouts: dict[str, tuple[int, int]] = {}
         with file_obj.open() as handle:
-            for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
-                chunk_kinds, chunk_decimals = _csv_column_scan(chunk)
-                column_kinds = _merge_csv_column_kinds(column_kinds, chunk_kinds)
-                decimal_layouts = _merge_csv_decimal_layout(decimal_layouts, chunk_decimals)
+            scanned = pd.read_csv(handle, **pandas_kwargs)
+        column_kinds, decimal_layouts = _csv_column_scan(scanned)
         with file_obj.open() as handle:
             for chunk in pd.read_csv(handle, chunksize=chunksize, **pandas_kwargs):
                 yield _coerce_csv_frame(chunk, column_kinds, decimal_layouts)

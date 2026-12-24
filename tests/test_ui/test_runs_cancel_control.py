@@ -136,6 +136,9 @@ def run_state_as(monkeypatch, db_session):
         monkeypatch.setattr(RunState, "get_state", _get_state)
         monkeypatch.setattr(auth_state_module.settings, "secret_key", SECRET)
         monkeypatch.setattr(
+            auth_state_module, "get_sync_session", lambda: _session_patch(db_session)
+        )
+        monkeypatch.setattr(
             run_state_module, "get_sync_session", lambda: _session_patch(db_session)
         )
         monkeypatch.setattr(run_state_module, "EncryptionService", MagicMock())

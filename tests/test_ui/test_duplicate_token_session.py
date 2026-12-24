@@ -12,6 +12,8 @@ viewer spec and does not change it.
 """
 
 import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from datanika.config import settings
 from datanika.datanika import app
@@ -30,6 +32,18 @@ def _tokens():
 
 def _access_token() -> str:
     return AuthService(settings.secret_key).create_access_token(_USER_ID, _ORG_ID)
+
+
+def _user_session():
+    """Revalidation now loads the token's user; this file is not about that read."""
+    session = MagicMock()
+    session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+        id=_USER_ID, is_active=True, password_changed_at=None
+    )
+    ctx = MagicMock()
+    ctx.__enter__.return_value = session
+    ctx.__exit__.return_value = False
+    return ctx
 
 
 async def _sign_in(manager, token: str, *, access_token: str, org_id: int) -> None:
@@ -66,14 +80,16 @@ async def test_duplicate_socket_keeps_the_signed_in_session():
         assert auth.current_user.id == _USER_ID
         assert auth.current_role == "viewer"
         assert [org.id for org in auth.user_orgs] == [_ORG_ID]
-        assert auth._revalidate_session() is True
+        with patch("datanika.ui.state.auth_state.get_sync_session", return_value=_user_session()):
+            assert auth._revalidate_session() is True
         assert auth._get_was_touched()
         assert "access_token" in auth.dirty_vars
         assert "current_org" in auth.dirty_vars
         restored = type(auth)._deserialize(auth._serialize())
         assert restored.current_org.id == _ORG_ID
         assert restored.current_user.id == _USER_ID
-        assert restored._revalidate_session() is True
+        with patch("datanika.ui.state.auth_state.get_sync_session", return_value=_user_session()):
+            assert restored._revalidate_session() is True
         auth.current_org.name = "Changed"
         old_auth = await _auth(manager, old)
         assert old_auth.current_org.name == "Acme"
@@ -96,7 +112,8 @@ async def test_same_socket_reuses_the_token():
         assert await tokens.link_token_to_sid(old, sid) is None
         auth = await _auth(manager, old)
         assert auth.current_org.id == _ORG_ID
-        assert auth._revalidate_session() is True
+        with patch("datanika.ui.state.auth_state.get_sync_session", return_value=_user_session()):
+            assert auth._revalidate_session() is True
     finally:
         await tokens.disconnect_token(old, sid)
 

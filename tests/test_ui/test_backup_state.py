@@ -14,6 +14,7 @@ presence for every handler in the app.
 import ast
 import contextlib
 import inspect
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -126,6 +127,13 @@ def _state_as(monkeypatch, role: str) -> BackupState:
 
     monkeypatch.setattr(BackupState, "get_state", _get_state)
     monkeypatch.setattr(auth_state_module.settings, "secret_key", _SECRET)
+    session = MagicMock()
+    session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+        id=1, is_active=True, password_changed_at=None
+    )
+    monkeypatch.setattr(
+        auth_state_module, "get_sync_session", lambda: contextlib.nullcontext(session)
+    )
     return BackupState(parent_state=BaseState(init_substates=False), init_substates=False)
 
 

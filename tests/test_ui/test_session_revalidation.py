@@ -13,8 +13,8 @@ and covered by eight tests — could never run, because nothing called it.
 The tests here are about the three properties that follow, in the order they
 matter:
 
-1. A live access token costs **no database read**. Revalidation on every page
-   load is only acceptable if the common case is a signature check.
+1. A live access token is accepted only when it was minted at or after
+   ``users.password_changed_at``.
 2. An aged-out access token renews **silently** through the refresh token, so
    enforcing the expiry is invisible to a user who is using the product.
 3. A refresh token that ``redeem_refresh_token`` refuses ends the session and
@@ -26,6 +26,7 @@ Driven with a stand-in ``self`` carrying the real field defaults, following the
 ``if not self.access_token`` is never taken and the test measures nothing.
 """
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -119,23 +120,20 @@ class _SessionCtx:
 
 
 class TestTheHappyPathIsFree:
-    def test_a_live_access_token_revalidates_without_touching_the_database(self, auth, user):
+    def test_a_live_access_token_is_accepted_when_the_account_stamp_is_unchanged(
+        self, auth, db_session, user
+    ):
         u, org = user
         st = _state(
             access_token=auth.create_access_token(u.id, org.id),
             refresh_token=auth.create_refresh_token(u.id),
             current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
         )
-        opened = _SessionCtx(MagicMock())
         with (
             patch.object(auth_state_module.settings, "secret_key", SECRET),
-            patch.object(auth_state_module, "get_sync_session", opened),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
         ):
             assert st._revalidate_session() is True
-        assert opened.entered == 0, (
-            "a valid access token opened a database session; revalidating on every "
-            "page load is only affordable as a signature check"
-        )
 
     def test_an_empty_token_is_refused_without_touching_the_database(self):
         st = _state()
@@ -211,7 +209,62 @@ class TestExpiryIsEnforced:
         )
 
 
-class TestPasswordChangeEndsOtherSessions:
+class TestSessionCheckAfterAccountUpdate:
+    def test_revalidation_reads_the_account_stamp(self, auth, db_session, user):
+        """A live access token is checked against the stored account stamp."""
+        u, org = user
+        st = _state(
+            access_token=auth.create_access_token(u.id, org.id),
+            refresh_token=auth.create_refresh_token(u.id),
+            current_user=_user_info(u),
+            current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
+        )
+        u.password_changed_at = datetime.now(UTC) + timedelta(minutes=5)
+        db_session.flush()
+
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
+            assert st._revalidate_session() is False
+
+    def test_reset_write_is_read_on_revalidation(self, auth, db_session, user):
+        """``consume_token`` is the write this assertion depends on.
+
+        The stamp is left as the reset wrote it. Overwriting
+        ``password_changed_at`` afterwards would let the test pass even if
+        reset never touched the column.
+        """
+        from datanika.services.password_reset_service import PasswordResetService
+
+        u, org = user
+        access = auth.create_access_token(u.id, org.id)
+        payload = auth.decode_token(access, expected_type="access")
+        st = _state(
+            access_token=access,
+            refresh_token=auth.create_refresh_token(u.id),
+            current_user=_user_info(u),
+            current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
+        )
+        while int(datetime.now(UTC).timestamp()) <= int(payload["iat"]):
+            time.sleep(0.05)
+        reset = PasswordResetService(UserService(auth))
+        token = reset.request_reset(db_session, "alice@example.com")
+        assert reset.consume_token(db_session, token, "a brand new password") is not None
+        db_session.flush()
+        db_session.refresh(u)
+        stamped = u.password_changed_at
+        assert stamped is not None
+        if stamped.tzinfo is None:
+            stamped = stamped.replace(tzinfo=UTC)
+        assert int(payload["iat"]) < int(stamped.replace(microsecond=0).timestamp())
+
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
+            assert st._revalidate_session() is False
+
     def test_a_session_whose_refresh_token_predates_a_password_change_is_refused(
         self, auth, db_session, user
     ):

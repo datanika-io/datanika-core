@@ -264,22 +264,39 @@ class UserService:
         session.flush()
         return user
 
+    @staticmethod
+    def token_issued_before_password_change(user: User, payload: dict) -> bool:
+        """Whether ``payload`` was minted before this account's last password write.
+
+        Shared by access-token revalidation and refresh-token redemption so the
+        two paths cannot drift. ``iat`` is whole seconds while
+        ``password_changed_at`` has microseconds, so the boundary is floored to
+        the second. Without that, a token minted in the same second as the
+        change would be refused, including the pair reissued to the session
+        that just changed the password.
+
+        A missing ``iat`` is treated as older than any stamp: a token we cannot
+        date must not outlive a credential update. A NULL ``password_changed_at``
+        (OAuth-only, never chose a password) revokes nothing.
+        """
+        changed_at = user.password_changed_at
+        if changed_at is None:
+            return False
+        if changed_at.tzinfo is None:
+            changed_at = changed_at.replace(tzinfo=UTC)
+        issued_at = payload.get("iat")
+        if issued_at is None:
+            return True
+        return int(issued_at) < int(changed_at.replace(microsecond=0).timestamp())
+
     def redeem_refresh_token(
         self, session: Session, refresh_token: str, org_id: int | None = None
     ) -> dict | None:
         """Exchange a refresh token for a fresh access token, or ``None``.
 
-        This is where the *enforceable* half of "sign out other sessions" lives
-        (core#623, D4). Datanika has no durable session to invalidate — Reflex
-        state is in-memory and per-process — but the refresh token is a real
-        7-day bearer credential, and it already carries ``iat``. A token minted
-        before the password changed is refused here, with no new claim, no new
-        table, and no database read on the 15-minute access path.
-
-        ``iat`` is whole seconds while ``password_changed_at`` has microseconds,
-        so the boundary is floored to the second. Without that, the session a
-        user establishes *immediately* after changing their password is revoked
-        by the change that just happened.
+        A refresh token minted before ``password_changed_at`` is refused here.
+        Access-token revalidation uses the same helper, so a still-unexpired
+        access token cannot outlive the credential update either.
         """
         payload = self._auth.decode_token(refresh_token, expected_type="refresh")
         if payload is None:
@@ -289,15 +306,8 @@ class UserService:
         if user is None or not user.is_active:
             return None
 
-        changed_at = user.password_changed_at
-        if changed_at is not None:
-            if changed_at.tzinfo is None:
-                changed_at = changed_at.replace(tzinfo=UTC)
-            issued_at = payload.get("iat")
-            if issued_at is None:
-                return None
-            if int(issued_at) < int(changed_at.replace(microsecond=0).timestamp()):
-                return None
+        if self.token_issued_before_password_change(user, payload):
+            return None
 
         # ``org_id`` is the org the caller is *currently in*. Without it this
         # falls back to the newest membership, which for a user in more than one

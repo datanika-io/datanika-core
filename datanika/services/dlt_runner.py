@@ -1436,25 +1436,6 @@ def _csv_column_scan(frame) -> tuple[dict[str, set[str]], dict[str, tuple[int, i
     return kinds, decimals
 
 
-def _merge_csv_column_kinds(
-    left: dict[str, set[str]], right: dict[str, set[str]]
-) -> dict[str, set[str]]:
-    merged = {column: set(kinds) for column, kinds in left.items()}
-    for column, kinds in right.items():
-        merged[column] = merged.get(column, set()) | kinds
-    return merged
-
-
-def _merge_csv_decimal_layout(
-    left: dict[str, tuple[int, int]], right: dict[str, tuple[int, int]]
-) -> dict[str, tuple[int, int]]:
-    merged = dict(left)
-    for column, (int_digits, scale) in right.items():
-        prev_digits, prev_scale = merged.get(column, (1, 0))
-        merged[column] = (max(prev_digits, int_digits), max(prev_scale, scale))
-    return merged
-
-
 def _csv_decimal_arrow_type(layout: tuple[int, int]):
     import pyarrow as pa
 

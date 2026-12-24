@@ -204,6 +204,13 @@ class AccountState(BaseState):
 
         self.has_password = True
         self.success = True
+        # The pair this session holds was minted before ``password_changed_at``.
+        # Revalidation now refuses that pair, so the session that just changed
+        # the password has to receive a fresh access *and* refresh token — the
+        # same mint ``AuthState._apply_org_switch`` already performs.
+        token_auth = AuthService(settings.secret_key)
+        auth.access_token = token_auth.create_access_token(user_id, auth.current_org.id)
+        auth.refresh_token = token_auth.create_refresh_token(user_id)
 
     # ------------------------------------------------------------------
     # Account deletion — SPEC_PII_SEPARATION D9/D10, core#655

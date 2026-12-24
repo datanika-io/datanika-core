@@ -199,7 +199,9 @@ class TestTheHandlerPathIsGuarded:
         )
 
     @pytest.mark.asyncio
-    async def test_a_genuine_permission_denial_is_still_a_permission_denial(self, auth, user):
+    async def test_a_genuine_permission_denial_is_still_a_permission_denial(
+        self, auth, db_session, user
+    ):
         """The negative control. A guard that refuses everything would pass every
         test above while breaking the product, and a guard that reports every
         denial as 'signed out' would send a viewer to the login page forever."""
@@ -208,7 +210,10 @@ class TestTheHandlerPathIsGuarded:
         a.current_role = "viewer"
         st = _caller(a)
 
-        with patch.object(auth_state_module.settings, "secret_key", SECRET):
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
             allowed = await BaseState._check_role(st, "admin")
 
         assert allowed is False
@@ -243,29 +248,24 @@ class TestRenewalIsSilentHereToo:
         assert a.session_expired is False
 
     @pytest.mark.asyncio
-    async def test_a_live_access_token_adds_no_database_read(self, auth, user):
-        """#673 AC4, matching #671.
-
-        ⚠️ This passes against the unguarded code too — with no revalidation
-        there is trivially no query. It is a forward guard: it fails the moment
-        somebody implements this by reading ``password_changed_at`` per handler,
-        which is the obvious way to make revocation immediate and the reason the
-        founder's 10-minute TTL exists.
-        """
+    async def test_a_live_access_token_minted_before_a_credential_update_is_refused(
+        self, auth, db_session, user
+    ):
+        """A tab that never navigates still hits this guard on the next mutation."""
         u, org = user
         a = _signed_in(auth, u, org)
         st = _caller(a)
-        opened = _SessionCtx(MagicMock())
+        u.password_changed_at = datetime.now(UTC) + timedelta(minutes=5)
+        db_session.flush()
 
         with (
             patch.object(auth_state_module.settings, "secret_key", SECRET),
-            patch.object(auth_state_module, "get_sync_session", opened),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
         ):
-            assert await BaseState._check_role(st, "admin") is True
+            allowed = await BaseState._check_role(st, "admin")
 
-        assert opened.entered == 0, (
-            "a live access token opened a database session inside a handler guard"
-        )
+        assert allowed is False
+        assert a.access_token == ""
 
 
 class TestPasswordChangeReachesOpenTabs:

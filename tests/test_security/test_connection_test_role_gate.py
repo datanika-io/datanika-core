@@ -38,6 +38,7 @@ import inspect
 import json
 import pathlib
 import textwrap
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -136,6 +137,13 @@ def state_as(monkeypatch):
 
         monkeypatch.setattr(ConnectionState, "get_state", _get_state)
         monkeypatch.setattr(auth_state_module.settings, "secret_key", SECRET)
+        session = MagicMock()
+        session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+            id=1, is_active=True, password_changed_at=None
+        )
+        monkeypatch.setattr(
+            auth_state_module, "get_sync_session", lambda: contextlib.nullcontext(session)
+        )
         state = ConnectionState(parent_state=BaseState(init_substates=False), init_substates=False)
         return state, auth
 

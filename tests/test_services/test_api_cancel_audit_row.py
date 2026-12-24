@@ -153,6 +153,7 @@ def ui_cancel(db_session, monkeypatch, org_and_actor):
     auth = _auth_stand_in("editor", org_id, user_id)
     monkeypatch.setattr(RunState, "get_state", _get_state)
     monkeypatch.setattr(auth_state_module.settings, "secret_key", SECRET)
+    monkeypatch.setattr(auth_state_module, "get_sync_session", lambda: _session_patch(db_session))
     monkeypatch.setattr(run_state_module, "get_sync_session", lambda: _session_patch(db_session))
     monkeypatch.setattr(run_state_module, "EncryptionService", MagicMock())
     state = RunState(parent_state=BaseState(init_substates=False), init_substates=False)

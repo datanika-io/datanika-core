@@ -220,6 +220,8 @@ class CatalogService:
         """Create or update a catalog entry.
 
         Matched on org_id + table_name + schema_name + dataset_name.
+        When ``connection_id`` is set, that destination is part of the match
+        so the same table name on another connection stays a separate entry.
         """
         stmt = select(CatalogEntry).where(
             CatalogEntry.org_id == org_id,
@@ -228,6 +230,8 @@ class CatalogService:
             CatalogEntry.dataset_name == dataset_name,
             CatalogEntry.deleted_at.is_(None),
         )
+        if connection_id is not None:
+            stmt = stmt.where(CatalogEntry.connection_id == connection_id)
         entry = session.execute(stmt).scalar_one_or_none()
 
         if entry is None:

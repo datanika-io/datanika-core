@@ -277,7 +277,10 @@ def _sync_catalog_after_upload(
     # A shared BigQuery / Snowflake / Databricks dataset holds every upload's
     # tables. Cataloguing the whole schema reassigns origin_id to whoever ran
     # last, and a later CSV replacement then misses its previous table.
-    written = (upload.dlt_config or {}).get("table_name")
+    config = upload.dlt_config or {}
+    written = config.get("table_name")
+    if not written and config.get("table") and config.get("mode") != "full_database":
+        written = config.get("table")
     if written:
         tables = [
             tbl
@@ -289,19 +292,30 @@ def _sync_catalog_after_upload(
                 dataset_name,
             )
         ]
-        owned_elsewhere = {
-            entry.table_name
-            for entry in session.scalars(
-                select(CatalogEntry).where(
-                    CatalogEntry.org_id == org_id,
-                    CatalogEntry.dataset_name == dataset_name,
-                    CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
-                    CatalogEntry.deleted_at.is_(None),
-                    CatalogEntry.origin_id != upload.id,
-                )
+    live_upload_ids = set(
+        session.scalars(
+            select(Upload.id).where(
+                Upload.org_id == org_id,
+                Upload.deleted_at.is_(None),
             )
-        }
-        tables = [tbl for tbl in tables if tbl["table_name"] not in owned_elsewhere]
+        )
+    )
+    owned_elsewhere = set()
+    for entry in session.scalars(
+        select(CatalogEntry).where(
+            CatalogEntry.org_id == org_id,
+            CatalogEntry.dataset_name == dataset_name,
+            CatalogEntry.schema_name == schema_name,
+            CatalogEntry.connection_id == dst_conn.id,
+            CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+            CatalogEntry.deleted_at.is_(None),
+            CatalogEntry.origin_id != upload.id,
+        )
+    ):
+        if entry.origin_type == NodeType.UPLOAD and entry.origin_id not in live_upload_ids:
+            continue
+        owned_elsewhere.add(entry.table_name)
+    tables = [tbl for tbl in tables if tbl["table_name"] not in owned_elsewhere]
 
     for tbl in tables:
         catalog_svc.upsert_entry(

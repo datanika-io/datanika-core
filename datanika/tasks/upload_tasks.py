@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from datanika.errors import UserFacingError
-from datanika.models.catalog_entry import CatalogEntryType
+from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.connection import Connection, ConnectionType
 from datanika.models.dependency import NodeType
 from datanika.models.run import CatalogSyncVerdict, RunStatus
@@ -56,51 +56,63 @@ def _literal_file_glob(filename: str) -> str:
 _DLT_INTERNAL_COLUMN_PREFIX = "_dlt"
 
 
-def _user_tables_in_schema(destination_config: dict, destination_type, schema: str) -> list[str]:
-    """User tables already in ``schema``, excluding dlt internals.
+def _dlt_identifier(name: str) -> str:
+    from dlt.common.normalizers.naming.snake_case import NamingConvention
 
-    A missing schema is an empty list: the first load has nowhere to reuse.
-    """
-    engine = None
-    try:
-        engine = create_engine(_build_sa_url(destination_config, destination_type))
-        names = inspect(engine).get_table_names(schema=schema)
-    except Exception:
-        logger.info("Could not list tables in destination schema %s", schema, exc_info=True)
-        return []
-    finally:
-        if engine is not None:
-            engine.dispose()
-    return [name for name in names if not str(name).startswith(_DLT_INTERNAL_COLUMN_PREFIX)]
+    return NamingConvention().normalize_identifier(name)
+
+
+def _previous_upload_table(session: Session, org_id: int, upload_id: int) -> str | None:
+    """The one table this upload already catalogued, if it has exactly one."""
+    rows = session.scalars(
+        select(CatalogEntry.table_name).where(
+            CatalogEntry.org_id == org_id,
+            CatalogEntry.origin_type == NodeType.UPLOAD,
+            CatalogEntry.origin_id == upload_id,
+            CatalogEntry.entry_type == CatalogEntryType.SOURCE_TABLE,
+            CatalogEntry.deleted_at.is_(None),
+        )
+    ).all()
+    names = sorted({str(name) for name in rows if name})
+    if len(names) == 1:
+        return names[0]
+    return None
 
 
 def resolve_uploaded_file_table_name(
     *,
     configured_table_name: str | None,
     original_name: str,
-    existing_tables: list[str],
+    previous_table_name: str | None,
 ) -> str | None:
     """Table an uploaded file writes to.
 
-    An explicit ``table_name`` wins. A replacement upload keeps the table
-    already in the destination schema when that schema holds exactly one
-    user table, so a new filename does not leave the model's source behind
-    (core#1796). Otherwise the file stem names the table (core#492).
+    An explicit ``table_name`` wins. A replacement keeps the table this
+    upload already landed, so a new filename does not leave the model's
+    source behind (core#1796). Otherwise the file stem names the table
+    (core#492). The destination schema is not searched: another upload
+    can share it.
     """
     if configured_table_name:
-        return str(configured_table_name)
-    if len(existing_tables) == 1:
-        return existing_tables[0]
+        return _dlt_identifier(str(configured_table_name))
+    if previous_table_name:
+        return str(previous_table_name)
     stem = PurePosixPath(original_name).stem
-    return stem or None
+    return _dlt_identifier(stem) if stem else None
 
 
-def _csv_header_columns(extracted_dir: str, file_glob: str) -> list[str]:
-    path = Path(extracted_dir) / Path(file_glob).name
-    with path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.reader(handle)
+def _csv_header_columns(
+    extracted_dir: str,
+    original_name: str,
+    *,
+    delimiter: str = ",",
+    encoding: str = "utf-8-sig",
+) -> list[str]:
+    path = Path(extracted_dir) / Path(original_name).name
+    with path.open(newline="", encoding=encoding) as handle:
+        reader = csv.reader(handle, delimiter=delimiter)
         header = next(reader, [])
-    return [name.strip() for name in header if name.strip()]
+    return [_dlt_identifier(name.strip()) for name in header if name.strip()]
 
 
 def drop_replaced_file_columns(
@@ -116,7 +128,7 @@ def drop_replaced_file_columns(
     NULL, so ``sum(old)`` still succeeds. Dropping the missing column makes
     the old model fail instead (core#1796).
     """
-    incoming = {name.lower() for name in incoming_columns}
+    incoming = {_dlt_identifier(name) for name in incoming_columns}
     engine = create_engine(_build_sa_url(destination_config, destination_type))
     dropped: list[str] = []
     try:
@@ -132,7 +144,7 @@ def drop_replaced_file_columns(
             for column in existing:
                 if column.lower().startswith(_DLT_INTERNAL_COLUMN_PREFIX):
                     continue
-                if column.lower() in incoming:
+                if _dlt_identifier(column) in incoming:
                     continue
                 conn.execute(text(f"ALTER TABLE {qualified} DROP COLUMN {preparer.quote(column)}"))
                 dropped.append(column)
@@ -451,13 +463,10 @@ def run_upload(
                     dst_conn.connection_type.value, dst_config
                 ) or to_dataset_name(upload.name)
                 if uploaded_file:
-                    existing_tables = _user_tables_in_schema(
-                        dst_config, dst_conn.connection_type, dataset_name
-                    )
                     resolved = resolve_uploaded_file_table_name(
                         configured_table_name=upload.dlt_config.get("table_name"),
                         original_name=uploaded_file.original_name,
-                        existing_tables=existing_tables,
+                        previous_table_name=_previous_upload_table(session, org_id, upload.id),
                     )
                     if resolved:
                         dlt_config["table_name"] = resolved
@@ -505,9 +514,13 @@ def run_upload(
                     and extracted_dir
                     and src_conn.connection_type.value == "csv"
                     and dlt_config.get("table_name")
-                    and dlt_config.get("file_glob")
                 ):
-                    incoming = _csv_header_columns(extracted_dir, dlt_config["file_glob"])
+                    incoming = _csv_header_columns(
+                        extracted_dir,
+                        uploaded_file.original_name,
+                        delimiter=dlt_config.get("delimiter") or ",",
+                        encoding=dlt_config.get("encoding") or "utf-8-sig",
+                    )
                     drop_replaced_file_columns(
                         dst_config,
                         dst_conn.connection_type,

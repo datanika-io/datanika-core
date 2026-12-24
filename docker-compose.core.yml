@@ -1,7 +1,7 @@
 # Self-host Compose install that pulls the public core-only image.
 # Production still uses docker-compose.yml and the private cloud package.
 #
-# Pin: ghcr.io/datanika-io/datanika:dev-8018326
+# Pin: ghcr.io/datanika-io/datanika:dev-bb151ad
 # That tag is immutable. Do not replace it with `dev` or `latest`.
 # `latest` is written only on a push to `master`. This package has not
 # been published from `master` yet. `latest` currently shares a digest
@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: ghcr.io/datanika-io/datanika:dev-8018326
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
     container_name: datanika-app
     ports:
       - "127.0.0.1:3000:3000"
@@ -93,7 +93,7 @@ services:
     restart: unless-stopped
 
   celery:
-    image: ghcr.io/datanika-io/datanika:dev-8018326
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
     container_name: datanika-celery
     env_file:
       - path: .env
@@ -116,7 +116,7 @@ services:
     restart: unless-stopped
 
   beat:
-    image: ghcr.io/datanika-io/datanika:dev-8018326
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
     container_name: datanika-beat
     env_file:
       - path: .env
@@ -138,7 +138,7 @@ services:
     restart: unless-stopped
 
   scheduler:
-    image: ghcr.io/datanika-io/datanika:dev-8018326
+    image: ghcr.io/datanika-io/datanika:dev-bb151ad
     container_name: datanika-scheduler
     env_file:
       - path: .env

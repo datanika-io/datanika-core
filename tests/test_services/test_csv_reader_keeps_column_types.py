@@ -425,3 +425,154 @@ def test_csv_large_field_survives_the_type_scan(tmp_path):
     assert landed[0] == 131073
     assert _column_type(db_path, "wide", "amount").upper().startswith("DECIMAL")
     assert Decimal(str(landed[1])) == Decimal("5.50")
+
+
+def test_csv_duplicate_headers_keep_scanned_decimal_types(tmp_path):
+    """A repeated header must type the pandas ``amount.1`` column.
+
+    On b1bd1ad duplicate headers ``amount,amount`` landed ``amount`` as
+    ``DECIMAL(3,2)`` and ``amount_1`` as VARCHAR ``'6.50'``. The scan keyed
+    only ``amount``. pandas named ``amount`` and ``amount.1``.
+    """
+    db_path = _load_csv(
+        tmp_path,
+        "amounts.csv",
+        "amount,amount\n5.50,6.50\n",
+        "amounts",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, amount_1 FROM probe.amounts").fetchone()
+    finally:
+        con.close()
+    assert _column_type(db_path, "amounts", "amount").upper().startswith("DECIMAL")
+    assert _column_type(db_path, "amounts", "amount_1").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert Decimal(str(landed[1])) == Decimal("6.50")
+
+
+def test_csv_extra_leading_field_keeps_aligned_column_types(tmp_path):
+    """An extra leading field must not shift scanned kinds off the load columns.
+
+    On b1bd1ad a row ``idx,5.50,paid`` under headers ``amount,note`` failed
+    extract with ``decimal.ConversionSyntax``. pandas used ``idx`` as the
+    index and kept ``amount`` ``5.50`` and ``note`` ``paid``.
+    """
+    control_db = _load_csv(
+        tmp_path / "aligned",
+        "rows.csv",
+        "amount,note\n5.50,paid\n",
+        "rows",
+    )
+    assert _column_type(control_db, "rows", "amount").upper().startswith("DECIMAL")
+
+    db_path = _load_csv(
+        tmp_path / "extra",
+        "rows.csv",
+        "amount,note\nidx,5.50,paid\n",
+        "rows",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount, note FROM probe.rows").fetchone()
+    finally:
+        con.close()
+    assert _column_type(db_path, "rows", "amount").upper().startswith("DECIMAL")
+    assert Decimal(str(landed[0])) == Decimal("5.50")
+    assert landed[1] == "paid"
+
+
+def test_csv_scientific_notation_beyond_decimal128_still_loads(tmp_path):
+    """A finite scientific token that does not fit decimal128 must still load.
+
+    On b1bd1ad ``1e38`` failed extract with ``InvalidOperation``. Control
+    ``1e2`` landed ``DECIMAL(3,0)`` ``100``.
+    """
+    control_db = _load_csv(tmp_path / "small", "amounts.csv", "amount\n1e2\n", "amounts")
+    con = duckdb.connect(control_db, read_only=True)
+    try:
+        control = con.execute("SELECT amount FROM probe.amounts").fetchone()[0]
+    finally:
+        con.close()
+    assert Decimal(str(control)) == Decimal("100")
+
+    db_path = _load_csv(tmp_path / "wide", "amounts.csv", "amount\n1e38\n", "amounts")
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount FROM probe.amounts").fetchone()[0]
+    finally:
+        con.close()
+    assert landed is not None
+    assert Decimal(str(landed)) == Decimal("1e38")
+
+
+def test_csv_nonfinite_decimals_do_not_abort_the_load(tmp_path):
+    """``inf`` and ``Infinity`` beside a decimal must not abort extract.
+
+    On b1bd1ad both tokens beside ``5.50`` failed extract with
+    ``InvalidOperation``.
+    """
+    for token in ("inf", "Infinity"):
+        db_path = _load_csv(
+            tmp_path / token,
+            "amounts.csv",
+            f"amount\n{token}\n5.50\n",
+            "amounts",
+        )
+        con = duckdb.connect(db_path, read_only=True)
+        try:
+            rows = con.execute("SELECT amount FROM probe.amounts").fetchall()
+        finally:
+            con.close()
+        values = [row[0] for row in rows]
+        assert any(Decimal(str(value)) == Decimal("5.50") for value in values if value is not None)
+        assert any(str(value).lower() in {"inf", "infinity"} for value in values)
+
+
+def test_csv_decimal_scale_above_38_still_loads(tmp_path):
+    """A decimal scale above 38 must not break Arrow conversion.
+
+    On b1bd1ad ``1e-39`` failed extract with ``Scale must be a non-negative
+    integer that does not exceed precision for Decimal logical type``.
+    Control ``1e-38`` landed ``DECIMAL(38,38)``.
+    """
+    control_db = _load_csv(tmp_path / "scale38", "amounts.csv", "amount\n1e-38\n", "amounts")
+    assert _column_type(control_db, "amounts", "amount").upper() == "DECIMAL(38,38)"
+
+    db_path = _load_csv(tmp_path / "scale39", "amounts.csv", "amount\n1e-39\n", "amounts")
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT amount FROM probe.amounts").fetchone()[0]
+    finally:
+        con.close()
+    assert landed is not None
+    assert Decimal(str(landed)) == Decimal("1e-39")
+
+
+def test_csv_integer_wider_than_int64_still_loads(tmp_path):
+    """An integer wider than signed 64-bit must still load.
+
+    On b1bd1ad ``9223372036854775808`` failed with ``UINT64`` value out of
+    range for ``INT64``. pandas inferred ``uint64``. Control
+    ``9223372036854775807`` landed ``BIGINT``.
+    """
+    control_db = _load_csv(
+        tmp_path / "maxint",
+        "ids.csv",
+        "id\n9223372036854775807\n",
+        "ids",
+    )
+    assert _column_type(control_db, "ids", "id").upper() == "BIGINT"
+
+    db_path = _load_csv(
+        tmp_path / "uint",
+        "ids.csv",
+        "id\n9223372036854775808\n",
+        "ids",
+    )
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        landed = con.execute("SELECT id FROM probe.ids").fetchone()[0]
+    finally:
+        con.close()
+    assert str(landed) == "9223372036854775808"

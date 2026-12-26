@@ -1,0 +1,245 @@
+{
+  "connectors": {
+    "airtable": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "asana": {
+      "probes_failed": 0,
+      "probes_passed": 3,
+      "probes_total": 3,
+      "status": "passed"
+    },
+    "bigquery": {
+      "probes_failed": 0,
+      "probes_passed": 1,
+      "probes_total": 1,
+      "status": "passed"
+    },
+    "clickhouse": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "csv": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "databricks": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "duckdb": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "facebook-ads": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "freshdesk": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 2,
+      "status": "unmeasured",
+      "tracking": "cloud#160"
+    },
+    "github": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "google-ads": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "google-analytics": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "google-sheets": {
+      "probes_failed": 0,
+      "probes_passed": 1,
+      "probes_total": 1,
+      "status": "passed"
+    },
+    "hubspot": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "jira": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "json": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "kafka": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 1,
+      "status": "unmeasured",
+      "tracking": "cloud#160"
+    },
+    "mongodb": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "mssql": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "mysql": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "notion": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "openapi": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "oracle": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "parquet": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "pipedrive": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 2,
+      "status": "unmeasured",
+      "tracking": "cloud#160"
+    },
+    "postgresql": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "redshift": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "rest-api": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "s3": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "salesforce": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "servicenow": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "sharepoint": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "shopify": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "slack": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "snowflake": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "sqlite": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "stripe": {
+      "probes_failed": 0,
+      "probes_passed": 2,
+      "probes_total": 2,
+      "status": "passed"
+    },
+    "synapse": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    },
+    "zendesk": {
+      "probes_failed": 0,
+      "probes_passed": 0,
+      "probes_total": 0,
+      "status": "not-probed"
+    }
+  },
+  "generated_at": "2026-12-26T09:35:54+00:00",
+  "head_sha": "2181e391a205175a8b8790f2643bcab5a46ccb5a",
+  "run_date": "2026-12-26",
+  "schema": 1
+}

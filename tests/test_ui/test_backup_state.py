@@ -238,6 +238,50 @@ def _settings_conflict_select_items() -> list[str]:
     raise AssertionError("_conflict_row has no select list")
 
 
+def _settings_conflict_select_value_arms() -> dict[str, str]:
+    """Stored tokens mapped to the translation keys the select shows."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "datanika" / "ui" / "pages" / "settings.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_conflict_row":
+            for child in ast.walk(node):
+                if not (
+                    isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Attribute)
+                    and child.func.attr == "select"
+                ):
+                    continue
+                value = None
+                for keyword in child.keywords:
+                    if keyword.arg == "value":
+                        value = keyword.value
+                if value is None:
+                    raise AssertionError("_conflict_row select has no value")
+                if not (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "match"
+                ):
+                    raise AssertionError(
+                        "conflict select value is not a match from stored token to label"
+                    )
+                arms: dict[str, str] = {}
+                for arg in value.args[1:]:
+                    if not (isinstance(arg, ast.Tuple) and len(arg.elts) == 2):
+                        continue
+                    token, label = arg.elts
+                    if (
+                        isinstance(token, ast.Constant)
+                        and isinstance(label, ast.Subscript)
+                        and isinstance(label.slice, ast.Constant)
+                    ):
+                        arms[token.value] = label.slice.value
+                return arms
+    raise AssertionError("_conflict_row has no select")
+
+
 class TestOverwriteSelectReachesTheImporter:
     def test_the_settings_select_lists_the_overwrite_label(self):
         from datanika.i18n import get_translations
@@ -245,6 +289,18 @@ class TestOverwriteSelectReachesTheImporter:
         items = _settings_conflict_select_items()
         assert "settings.conflict_overwrite" in items
         assert get_translations("en")["settings.conflict_overwrite"] == "Overwrite"
+
+    def test_the_conflict_select_shows_the_label_for_each_stored_token(self):
+        from datanika.i18n import get_translations
+
+        arms = _settings_conflict_select_value_arms()
+        assert arms["skip"] == "settings.conflict_skip"
+        assert arms["overwrite"] == "settings.conflict_overwrite"
+        assert arms["rename"] == "settings.conflict_rename"
+        english = get_translations("en")
+        assert english[arms["overwrite"]] == "Overwrite"
+        russian = get_translations("ru")
+        assert russian[arms["overwrite"]] == "Перезаписать"
 
     @pytest.mark.asyncio
     async def test_choosing_overwrite_passes_overwrite_to_the_importer(self, monkeypatch):

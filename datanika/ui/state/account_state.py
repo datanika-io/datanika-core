@@ -59,6 +59,7 @@ class AccountState(BaseState):
 
     success: bool = False
     error: str = ""
+    sessions_ended: bool = False
 
     def _service(self) -> UserService:
         return UserService(AuthService(settings.secret_key))
@@ -192,6 +193,9 @@ class AccountState(BaseState):
                     resource_id=user_id,
                 )
                 session.commit()
+                updated = self._service().get_user(session, user_id)
+                if updated is not None:
+                    self._service().notify_password_updated(session, updated)
         except UserServiceError as exc:
             # Curated, user-facing messages ("Current password is incorrect",
             # "Password must be at least 8 characters"). Safe verbatim.
@@ -211,6 +215,44 @@ class AccountState(BaseState):
         token_auth = AuthService(settings.secret_key)
         auth.access_token = token_auth.create_access_token(user_id, auth.current_org.id)
         auth.refresh_token = token_auth.create_refresh_token(user_id)
+
+    async def end_other_sessions(self):
+        """End every other signed-in browser. This session stays."""
+        self.sessions_ended = False
+        self.error = ""
+        if not await self._require_live_session():
+            return
+
+        auth = await self.get_state(AuthState)
+        user_id = auth.current_user.id
+        if not user_id:
+            self.error = "You are not signed in."
+            return
+
+        try:
+            with get_sync_session() as session:
+                self._service().end_other_sessions(session, user_id)
+                self._audit(
+                    session,
+                    auth.current_org.id,
+                    user_id,
+                    "update",
+                    "session",
+                    resource_id=user_id,
+                )
+                session.commit()
+        except UserServiceError as exc:
+            self.error = str(exc)
+            return
+        except Exception:
+            logger.exception("Ending other sessions failed")
+            self.error = "Could not end other sessions. Please try again."
+            return
+
+        token_auth = AuthService(settings.secret_key)
+        auth.access_token = token_auth.create_access_token(user_id, auth.current_org.id)
+        auth.refresh_token = token_auth.create_refresh_token(user_id)
+        self.sessions_ended = True
 
     # ------------------------------------------------------------------
     # Account deletion — SPEC_PII_SEPARATION D9/D10, core#655

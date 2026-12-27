@@ -82,7 +82,10 @@ def _session_patch(db_session):
 
 
 async def _change(st, db_session, **form):
-    with patch.object(acc, "get_sync_session", return_value=_session_patch(db_session)):
+    with (
+        patch.object(acc, "get_sync_session", return_value=_session_patch(db_session)),
+        patch("datanika.tasks.email_tasks.send_password_changed_email_task.delay"),
+    ):
         return await AccountState.change_password.fn(st, form)
 
 
@@ -101,6 +104,28 @@ class TestChangePasswordHandler:
         assert st.error == ""
         db_session.flush()
         assert svc.authenticate(db_session, "alice@example.com", "a whole new password")
+
+    @pytest.mark.asyncio
+    async def test_success_queues_mail_to_the_account_owner(self, db_session, user):
+        st = _state(user.id, 1)
+        queued = []
+        with (
+            patch.object(acc, "get_sync_session", return_value=_session_patch(db_session)),
+            patch(
+                "datanika.tasks.email_tasks.send_password_changed_email_task.delay",
+                side_effect=lambda to: queued.append(to),
+            ),
+        ):
+            await AccountState.change_password.fn(
+                st,
+                {
+                    "current_password": "correct horse",
+                    "password": "a whole new password",
+                    "confirm": "a whole new password",
+                },
+            )
+        assert st.success is True
+        assert queued == ["alice@example.com"]
 
     @pytest.mark.asyncio
     async def test_success_reissues_access_and_refresh_tokens(self, db_session, user):
@@ -138,6 +163,32 @@ class TestChangePasswordHandler:
         checker = UserService(auth_svc)
         assert checker.token_issued_before_password_change(user, new_access) is False
         assert checker.redeem_refresh_token(db_session, auth_state.refresh_token) is not None
+
+    @pytest.mark.asyncio
+    async def test_end_other_sessions_reissues_this_session(self, db_session, user):
+        auth_svc = AuthService("test-secret")
+        old_access = auth_svc.create_access_token(user.id, 1, expires_minutes=9)
+        old_refresh = auth_svc.create_refresh_token(user.id)
+        st = _state(user.id, 1)
+        auth_state = st.get_state.return_value
+        auth_state.access_token = old_access
+        auth_state.refresh_token = old_refresh
+        st._audit = lambda *args, **kwargs: None
+
+        with (
+            patch.object(acc, "get_sync_session", return_value=_session_patch(db_session)),
+            patch.object(acc.settings, "secret_key", "test-secret"),
+        ):
+            await AccountState.end_other_sessions.fn(st)
+
+        assert st.sessions_ended is True
+        assert auth_state.access_token != old_access
+        db_session.refresh(user)
+        assert user.sessions_ended_at is not None
+        checker = UserService(auth_svc)
+        new_access = auth_svc.decode_token(auth_state.access_token, expected_type="access")
+        assert new_access is not None
+        assert checker.token_issued_before_password_change(user, new_access) is False
 
     @pytest.mark.asyncio
     async def test_wrong_current_password_leaves_the_hash_untouched(self, db_session, user):

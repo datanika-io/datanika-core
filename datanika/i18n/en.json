@@ -837,5 +837,8 @@
   "account.delete_what_stays": "Kept: billing records, for 7 years, as tax law requires. Anything already written to a data warehouse in your own account is untouched — we never delete from your warehouse.",
   "account.delete_backups_note": "Backups are kept for up to 30 days, then expire. We do not edit backups.",
   "account.delete_last_owner": "You are the only owner of {org}. Transfer ownership or delete the organization first.",
-  "account.delete_org_too": "{org} has no other members, so it will be deleted with your account."
+  "account.delete_org_too": "{org} has no other members, so it will be deleted with your account.",
+  "account.end_other_sessions": "Sign out other sessions",
+  "account.end_other_sessions_help": "This ends every other signed-in browser. This browser stays signed in.",
+  "account.other_sessions_ended": "Other sessions have been signed out."
 }

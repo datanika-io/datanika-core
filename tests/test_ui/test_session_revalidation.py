@@ -228,6 +228,24 @@ class TestSessionCheckAfterAccountUpdate:
         ):
             assert st._revalidate_session() is False
 
+    def test_revalidation_reads_the_sessions_ended_stamp(self, auth, db_session, user):
+        """A live access token is checked against the other-sessions stamp."""
+        u, org = user
+        st = _state(
+            access_token=auth.create_access_token(u.id, org.id),
+            refresh_token=auth.create_refresh_token(u.id),
+            current_user=_user_info(u),
+            current_org=OrgInfo(id=org.id, name=org.name, slug=org.slug),
+        )
+        u.sessions_ended_at = datetime.now(UTC) + timedelta(minutes=5)
+        db_session.flush()
+
+        with (
+            patch.object(auth_state_module.settings, "secret_key", SECRET),
+            patch.object(auth_state_module, "get_sync_session", _SessionCtx(db_session)),
+        ):
+            assert st._revalidate_session() is False
+
     def test_reset_write_is_read_on_revalidation(self, auth, db_session, user):
         """``consume_token`` is the write this assertion depends on.
 

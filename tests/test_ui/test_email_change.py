@@ -296,6 +296,11 @@ class TestConfirmPage:
         st.token_valid = True
         st.confirmed = False
         st._service = lambda: EmailChangeState._service(st)
+        auth = MagicMock()
+        auth.current_user.id = 0
+        auth.current_org.id = 0
+        auth.access_token = ""
+        st.get_state = AsyncMock(return_value=auth)
         with patch.object(confirm_mod, "get_sync_session", return_value=_session_patch(db_session)):
             await EmailChangeState.confirm.fn(st)
         db_session.refresh(user)

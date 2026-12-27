@@ -837,5 +837,8 @@
   "account.delete_what_stays": "Задржава се: евиденција о наплати, 7 година, како захтева пореско законодавство. Све што је већ уписано у складиште података на вашем сопственом налогу остаје нетакнуто — никада ништа не бришемо из вашег складишта.",
   "account.delete_backups_note": "Резервне копије се чувају најдуже 30 дана, а затим истичу. Не мењамо резервне копије.",
   "account.delete_last_owner": "Ви сте једини власник организације {org}. Прво пренесите власништво или обришите организацију.",
-  "account.delete_org_too": "Организација {org} нема других чланова, па ће бити обрисана заједно са вашим налогом."
+  "account.delete_org_too": "Организација {org} нема других чланова, па ће бити обрисана заједно са вашим налогом.",
+  "account.end_other_sessions": "Odjavi ostale sesije",
+  "account.end_other_sessions_help": "Ovo završava sve ostale prijavljene pregledače. Ovaj pregledač ostaje prijavljen.",
+  "account.other_sessions_ended": "Ostale sesije su odjavljene."
 }

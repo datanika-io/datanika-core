@@ -65,3 +65,12 @@ class EmailChangeState(rx.State):
             return
         self.confirmed = True
         self.token_valid = False
+        # Confirming the address ends other sessions. If this browser is
+        # signed in as that account, reissue its pair so it stays signed in.
+        from datanika.ui.state.auth_state import AuthState
+
+        auth = await self.get_state(AuthState)
+        if auth.current_user.id == user.id and auth.access_token:
+            token_auth = AuthService(settings.secret_key)
+            auth.access_token = token_auth.create_access_token(user.id, auth.current_org.id)
+            auth.refresh_token = token_auth.create_refresh_token(user.id)

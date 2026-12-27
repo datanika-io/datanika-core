@@ -201,6 +201,10 @@ class EmailChangeService:
         # The click is the proof. Asking them to verify the same address again
         # is a second copy of this flow.
         user.email_verified = True
+        # Other sessions end on the next revalidation. The confirming browser
+        # is not necessarily signed in, so this write is the stamp, not a
+        # token reissue.
+        user.sessions_ended_at = datetime.now(UTC)
         session.flush()
         return user
 

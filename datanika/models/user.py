@@ -50,6 +50,13 @@ class User(Base, TimestampMixin):
     password_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Written by the account action that ends other sessions, and by a
+    # confirmed email update. Access and refresh tokens minted before it are
+    # refused the same way as tokens minted before ``password_changed_at``.
+    # NULL means this account has never used either of those actions.
+    sessions_ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     onboarding_checklist_dismissed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

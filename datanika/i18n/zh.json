@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} 已失败，因此本次运行未开始。上游运行：{run_id}。",
   "runs.wait_upstream_cancelled": "{name} 已取消，因此本次运行未开始。上游运行：{run_id}。",
   "runs.wait_upstream_not_in_window": "{name} 在其时间窗口内没有成功的运行，因此本次运行未开始。",
+  "runs.queue_message_lost": "本次运行未开始：队列消息在工作进程领取之前已丢失。没有读取或加载任何数据。请重新运行。",
   "dag.add_dependency": "添加依赖",
   "dag.upstream_type": "上游类型",
   "dag.upstream_name": "上游名称",

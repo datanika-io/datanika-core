@@ -73,6 +73,13 @@ celery_app.conf.beat_schedule = {
         "task": "datanika.sweep_dependency_waits",
         "schedule": 180.0,
     },
+    # A pending row whose queue message is gone never starts. Age alone is
+    # not the rule: a message still held keeps the row pending. The
+    # five-minute grace is inside the sweep, not in this interval.
+    "sweep-pending-queue-messages": {
+        "task": "datanika.sweep_pending_queue_messages",
+        "schedule": 60.0,
+    },
 }
 
 # --- Cloud plugin hooks in the worker process (core#772) ---------------------

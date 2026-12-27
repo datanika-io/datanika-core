@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} falló, así que esta ejecución no empezó. Ejecución anterior: {run_id}.",
   "runs.wait_upstream_cancelled": "{name} se canceló, así que esta ejecución no empezó. Ejecución anterior: {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} no tuvo una ejecución correcta en su ventana de tiempo, así que esta ejecución no empezó.",
+  "runs.queue_message_lost": "Esta ejecución no empezó: su mensaje de cola se perdió antes de que un worker lo tomara. No se leyó ni se cargó nada. Ejecútela de nuevo.",
   "dag.add_dependency": "Añadir dependencia",
   "dag.upstream_type": "Tipo upstream",
   "dag.upstream_name": "Nombre upstream",

@@ -114,6 +114,19 @@ def wait_failure_sentence(
     )
 
 
+def displayed_error_message(translations: dict[str, str], stored: str) -> str:
+    """Paint the lost-queue-message sentence in the viewer's locale.
+
+    The worker stores the English sentence. Other stored errors stay as written.
+    """
+    from datanika.i18n import get_translations
+    from datanika.services.pending_queue_sweep import QUEUE_MESSAGE_LOST
+
+    if stored == QUEUE_MESSAGE_LOST or stored == get_translations("en")["runs.queue_message_lost"]:
+        return translations["runs.queue_message_lost"]
+    return stored
+
+
 class RunState(BaseState):
     runs: list[RunItem] = []
     filter_status: str = ""
@@ -195,7 +208,9 @@ class RunState(BaseState):
                         started_at=str(r.started_at) if r.started_at else "",
                         finished_at=str(r.finished_at) if r.finished_at else "",
                         rows_loaded=_format_rows(r.rows_loaded),
-                        error_message=r.error_message or "",
+                        error_message=displayed_error_message(
+                            i18n.translations, r.error_message or ""
+                        ),
                         logs=r.logs or "",
                         can_cancel=can_offer_cancel(r.status),
                         stopping=is_stopping(r.status),

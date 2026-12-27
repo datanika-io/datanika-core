@@ -394,6 +394,8 @@
   "dag.downstream": "下游",
   "dag.ph_name": "名称",
   "dag.check_timeframe": "检查时间范围",
+  "dag.graph_heading": "依赖关系图",
+  "dag.graph_empty": "没有可绘制的已保存依赖。",
   "models.no_models": "未找到模型。请先运行上传或转换以填充目录。",
   "models.no_models_after_load": "未找到模型，但之前的运行已加载数据行。请打开该运行并查看其日志——它写入的目标架构可能已被删除、重命名，或在连接中配置有误。",
   "models.catalog_unreadable": "“{upload}”已成功运行，但目录无法读取其目标，因此此处未列出其表。无需更改连接，该次运行的日志会显示它加载了什么。",

@@ -838,7 +838,7 @@
   "account.delete_backups_note": "Резервне копије се чувају најдуже 30 дана, а затим истичу. Не мењамо резервне копије.",
   "account.delete_last_owner": "Ви сте једини власник организације {org}. Прво пренесите власништво или обришите организацију.",
   "account.delete_org_too": "Организација {org} нема других чланова, па ће бити обрисана заједно са вашим налогом.",
-  "account.end_other_sessions": "Odjavi ostale sesije",
-  "account.end_other_sessions_help": "Ovo završava sve ostale prijavljene pregledače. Ovaj pregledač ostaje prijavljen.",
-  "account.other_sessions_ended": "Ostale sesije su odjavljene."
+  "account.end_other_sessions": "Одјави остале сесије",
+  "account.end_other_sessions_help": "Ово завршава све остале пријављене прегледаче. Овај прегледач остаје пријављен.",
+  "account.other_sessions_ended": "Остале сесије су одјављене."
 }

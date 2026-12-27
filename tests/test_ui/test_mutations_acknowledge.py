@@ -121,6 +121,7 @@ ACKNOWLEDGED_ELSEWHERE = frozenset(
         "AuthState.signup",  # redirects, plus the verification-mail notice (core#700)
         "AuthState.logout",  # redirects to /login
         "AccountState.change_password",  # renders its own `success` flag
+        "AccountState.end_other_sessions",  # the callout names the outcome
         "AccountState.cancel_email_change",  # pending line clears; cancelled callout
         "AccountState.request_email_change",  # a callout names each outcome
         "AccountState.delete_account",  # signs the user out

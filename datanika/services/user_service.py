@@ -294,8 +294,20 @@ class UserService:
         grant, its tokens, and that key ends the MCP connection.
         """
         now = datetime.now(UTC)
+        org_ids = list(
+            session.execute(
+                select(Membership.org_id).where(Membership.user_id == user_id)
+            ).scalars()
+        )
+        if not org_ids:
+            session.flush()
+            return
         keys = session.execute(
-            select(ApiKey).where(ApiKey.user_id == user_id, ApiKey.deleted_at.is_(None))
+            select(ApiKey).where(
+                ApiKey.user_id == user_id,
+                ApiKey.org_id.in_(org_ids),
+                ApiKey.deleted_at.is_(None),
+            )
         ).scalars()
         for key in keys:
             key.deleted_at = now
@@ -303,6 +315,7 @@ class UserService:
         grants = session.execute(
             select(OAuthGrant).where(
                 OAuthGrant.user_id == user_id,
+                OAuthGrant.org_id.in_(org_ids),
                 OAuthGrant.revoked_at.is_(None),
                 OAuthGrant.deleted_at.is_(None),
             )
@@ -312,13 +325,19 @@ class UserService:
             tokens = session.execute(
                 select(OAuthToken).where(
                     OAuthToken.grant_id == grant.id,
+                    OAuthToken.org_id == grant.org_id,
                     OAuthToken.revoked_at.is_(None),
                     OAuthToken.deleted_at.is_(None),
                 )
             ).scalars()
             for token in tokens:
                 token.revoked_at = now
-            minted = session.get(ApiKey, grant.api_key_id)
+            minted = session.execute(
+                select(ApiKey).where(
+                    ApiKey.id == grant.api_key_id,
+                    ApiKey.org_id == grant.org_id,
+                )
+            ).scalar_one_or_none()
             if minted is not None and minted.deleted_at is None:
                 minted.deleted_at = now
         session.flush()

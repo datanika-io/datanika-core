@@ -103,6 +103,8 @@ def sweep_pending_runs_whose_message_is_gone(
             require_pending=True,
             announce_failure=False,
         )
+        # `fail_run` returns None when the pending claim loses, including when
+        # another writer already failed and announced that row.
         if result is not None and result.status == RunStatus.FAILED:
             failed_runs.append(result)
 

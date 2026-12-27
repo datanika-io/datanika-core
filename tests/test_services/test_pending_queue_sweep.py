@@ -166,6 +166,45 @@ def test_a_late_unreadable_broker_announces_no_failure(svc, db_session, org, mon
     assert second.error_message is None
 
 
+def test_a_row_already_failed_by_another_writer_is_not_announced_again(
+    svc, db_session, org, monkeypatch
+):
+    from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
+
+    run = _pending(svc, db_session, org, age=timedelta(minutes=10))
+    announced: list[str] = []
+    monkeypatch.setattr("datanika.hooks.announce", lambda event, **_kwargs: announced.append(event))
+
+    class _FailsTheRowOnTheWriteRead:
+        def __init__(self):
+            self.reads = 0
+
+        def run_ids_held(self) -> set[int]:
+            self.reads += 1
+            # The read immediately before the write. Another writer fails the
+            # still-pending row and announces that failure first.
+            if self.reads >= 3:
+                svc.fail_run(
+                    db_session,
+                    org.id,
+                    run.id,
+                    error_message="already failed",
+                    logs="already failed",
+                    require_pending=True,
+                )
+            return set()
+
+    swept = sweep_pending_runs_whose_message_is_gone(
+        db_session, broker=_FailsTheRowOnTheWriteRead()
+    )
+
+    db_session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert run.error_message == "already failed"
+    assert announced == ["run.failed"]
+    assert swept == 0
+
+
 def test_a_message_that_returns_while_an_earlier_row_is_failed_keeps_the_later_row_pending(
     svc, db_session, org, monkeypatch
 ):

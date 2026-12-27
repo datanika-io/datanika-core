@@ -187,7 +187,12 @@ def check_deps_or_retry(
                 session.commit()
             else:
                 session.flush()
-            if failed is None or failed.status != RunStatus.FAILED:
+            if failed is None:
+                session.refresh(run)
+                if run.status != RunStatus.FAILED:
+                    return
+                raise MaxRetriesExceededError()
+            if failed.status != RunStatus.FAILED:
                 return
             raise MaxRetriesExceededError()
 

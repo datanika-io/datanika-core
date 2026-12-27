@@ -553,7 +553,9 @@ class ExecutionService:
             )
             session.refresh(run)
             if claimed.rowcount != 1:
-                return run
+                # This call did not write the failure. Callers that announce
+                # later must not treat the returned row as their own write.
+                return None
             wrote = True
             cancelled = False
         else:

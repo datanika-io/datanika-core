@@ -30,6 +30,7 @@ class DependencyItem(BaseModel):
 class GraphNodeItem(BaseModel):
     key: str = ""
     label: str = ""
+    display_label: str = ""
     node_type: str = ""
     x: int = 0
     y: int = 0

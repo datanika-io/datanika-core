@@ -202,6 +202,16 @@ class UserService:
         stmt = select(User).where(User.id == user_id)
         return session.execute(stmt).scalar_one_or_none()
 
+    def get_user_for_update(self, session: Session, user_id: int) -> User | None:
+        """Load the user row and hold it until this transaction ends.
+
+        Consent minting and a credential update both take this lock, so a
+        grant cannot commit after the stamp that should have refused it.
+        SQLite ignores ``FOR UPDATE`` and serialises writers instead.
+        """
+        stmt = select(User).where(User.id == user_id).with_for_update()
+        return session.execute(stmt).scalar_one_or_none()
+
     # -- Password management (core#623) --
 
     def _validate_password(self, password: str) -> None:
@@ -246,7 +256,7 @@ class UserService:
         knowledge of it; passing nothing is refused rather than treated as the
         set-a-password case. A UI that forgets the field therefore fails closed.
         """
-        user = self.get_user(session, user_id)
+        user = self.get_user_for_update(session, user_id)
         if user is None or not user.is_active:
             raise UserServiceError("User not found")
 
@@ -269,7 +279,7 @@ class UserService:
 
     def end_other_sessions(self, session: Session, user_id: int) -> User:
         """Stamp the account so every other live session is refused on the next check."""
-        user = self.get_user(session, user_id)
+        user = self.get_user_for_update(session, user_id)
         if user is None or not user.is_active:
             raise UserServiceError("User not found")
         user.sessions_ended_at = datetime.now(UTC)

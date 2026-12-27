@@ -363,6 +363,9 @@ class McpOAuthService:
         The raw code is returned once and never stored — only its hash is, so a
         database leak cannot be replayed into a token.
         """
+        from datanika.models.user import User
+
+        session.execute(select(User.id).where(User.id == user_id).with_for_update())
         client = self.get_client(session, client_id)
         if client is None:
             raise McpOAuthError("invalid_client", "Unknown client_id.")

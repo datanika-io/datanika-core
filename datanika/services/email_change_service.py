@@ -177,7 +177,7 @@ class EmailChangeService:
         row = self.validate_token(session, raw_token)
         if row is None:
             return None
-        user = self._users.get_user(session, row.user_id)
+        user = self._users.get_user_for_update(session, row.user_id)
         if user is None or not user.is_active or user.deleted_at is not None:
             return None
         pii = self._users.get_user_pii(session, user.id)

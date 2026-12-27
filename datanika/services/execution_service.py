@@ -523,6 +523,7 @@ class ExecutionService:
         *,
         preserve_cancelled_record: bool = False,
         require_pending: bool = False,
+        announce_failure: bool = True,
     ) -> Run | None:
         run = get_org_run(session, org_id, run_id)
         if run is None:
@@ -597,18 +598,19 @@ class ExecutionService:
         # `announce`, not `emit`: no subscriber may veto a failure that has
         # already happened, and a broken notifier must not mask the real error
         # (core#456).
-        from datanika.hooks import announce
+        if announce_failure:
+            from datanika.hooks import announce
 
-        announce(
-            "run.failed",
-            session=session,
-            org_id=run.org_id,
-            run_id=run.id,
-            status=RunStatus.FAILED.value,
-            error_message=error_message,
-            target_type=getattr(run.target_type, "value", run.target_type),
-            target_id=run.target_id,
-        )
+            announce(
+                "run.failed",
+                session=session,
+                org_id=run.org_id,
+                run_id=run.id,
+                status=RunStatus.FAILED.value,
+                error_message=error_message,
+                target_type=getattr(run.target_type, "value", run.target_type),
+                target_id=run.target_id,
+            )
         return run
 
     def announce_completion(

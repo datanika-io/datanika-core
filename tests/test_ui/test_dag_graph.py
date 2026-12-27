@@ -83,3 +83,82 @@ def test_layout_of_no_saved_edges_has_no_nodes_and_no_edges():
     nodes, edges = layout_dependency_graph([])
     assert nodes == []
     assert edges == []
+
+
+def test_layout_keeps_a_cycle_and_its_downstream_node_in_later_columns():
+    from datanika.ui.dag_layout import layout_dependency_graph
+
+    nodes, _edges = layout_dependency_graph(
+        [
+            {
+                "id": 1,
+                "upstream_type": "transformation",
+                "upstream_id": 1,
+                "upstream_name": "transformation: a",
+                "downstream_type": "transformation",
+                "downstream_id": 2,
+                "downstream_name": "transformation: b",
+            },
+            {
+                "id": 2,
+                "upstream_type": "transformation",
+                "upstream_id": 2,
+                "upstream_name": "transformation: b",
+                "downstream_type": "transformation",
+                "downstream_id": 1,
+                "downstream_name": "transformation: a",
+            },
+            {
+                "id": 3,
+                "upstream_type": "transformation",
+                "upstream_id": 2,
+                "upstream_name": "transformation: b",
+                "downstream_type": "pipeline",
+                "downstream_id": 3,
+                "downstream_name": "pipeline: after",
+            },
+        ]
+    )
+    by_key = {n["key"]: n for n in nodes}
+    xs = {by_key["transformation:1"]["x"], by_key["transformation:2"]["x"]}
+    assert len(xs) == 2, "cycle members must not share one leftover column"
+    cycle_right = max(xs)
+    assert by_key["pipeline:3"]["x"] > cycle_right, (
+        "a node that only depends on a cycle must sit to the right of that cycle"
+    )
+
+
+def test_layout_fits_a_long_prefixed_label_inside_the_node():
+    from datanika.ui.dag_layout import NODE_WIDTH, layout_dependency_graph
+
+    long_name = "transformation: " + ("orders_daily_snapshot_" * 4)
+    nodes, _edges = layout_dependency_graph(
+        [
+            {
+                "id": 1,
+                "upstream_type": "upload",
+                "upstream_id": 10,
+                "upstream_name": "upload: orders",
+                "downstream_type": "transformation",
+                "downstream_id": 20,
+                "downstream_name": long_name,
+            }
+        ]
+    )
+    node = next(n for n in nodes if n["key"] == "transformation:20")
+    assert node["label"] == long_name
+    assert node["display_label"] != long_name
+    assert node["display_label"].endswith("…")
+    assert len(node["display_label"]) < len(long_name)
+    # 13px labels average under 8px per character; the fitted text must stay
+    # inside the box after the 12px inset on each side.
+    assert len(node["display_label"]) * 8 <= NODE_WIDTH - 24
+
+
+def test_graph_labels_stay_ltr_inside_the_node():
+    module = inspect.getsource(dag_page_module)
+    graph = inspect.getsource(dag_page_module.dependency_graph)
+    node = inspect.getsource(dag_page_module._graph_node)
+    assert "data-ltr" in graph
+    assert "display_label" in node
+    assert 'direction="ltr"' in node or "direction: ltr" in module

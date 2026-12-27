@@ -9,17 +9,106 @@ NODE_HEIGHT = 52
 COL_GAP = 88
 ROW_GAP = 20
 PAD = 16
+MAX_LABEL_CHARS = 24
 
 
 def _node_key(node_type: str, node_id: int) -> str:
     return f"{node_type}:{node_id}"
 
 
+def fit_node_label(label: str) -> str:
+    """Return a label that stays inside the node box."""
+    if len(label) <= MAX_LABEL_CHARS:
+        return label
+    return label[: MAX_LABEL_CHARS - 1] + "…"
+
+
+def _strongly_connected(nodes: list[str], outgoing: dict[str, set[str]]) -> list[list[str]]:
+    index = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    indices: dict[str, int] = {}
+    low: dict[str, int] = {}
+    components: list[list[str]] = []
+
+    def strongconnect(node: str) -> None:
+        nonlocal index
+        indices[node] = index
+        low[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in sorted(outgoing[node]):
+            if nxt not in indices:
+                strongconnect(nxt)
+                low[node] = min(low[node], low[nxt])
+            elif nxt in on_stack:
+                low[node] = min(low[node], indices[nxt])
+        if low[node] == indices[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            components.append(component)
+
+    for node in nodes:
+        if node not in indices:
+            strongconnect(node)
+    return components
+
+
+def _column_by_key(labels: dict[str, str], outgoing: dict[str, set[str]]) -> dict[str, int]:
+    nodes = sorted(labels)
+    components = _strongly_connected(nodes, outgoing)
+    scc_of = {key: i for i, component in enumerate(components) for key in component}
+    scc_out: dict[int, set[int]] = defaultdict(set)
+    scc_in: dict[int, int] = {i: 0 for i in range(len(components))}
+    for source, targets in outgoing.items():
+        for target in targets:
+            left, right = scc_of[source], scc_of[target]
+            if left != right and right not in scc_out[left]:
+                scc_out[left].add(right)
+                scc_in[right] += 1
+
+    scc_rank = {i: 0 for i in range(len(components))}
+    queue = deque(sorted(i for i, degree in scc_in.items() if degree == 0))
+    while queue:
+        current = queue.popleft()
+        for nxt in sorted(scc_out[current]):
+            scc_rank[nxt] = max(scc_rank[nxt], scc_rank[current] + 1)
+            scc_in[nxt] -= 1
+            if scc_in[nxt] == 0:
+                queue.append(nxt)
+
+    ordered_sccs = sorted(range(len(components)), key=lambda i: (scc_rank[i], i))
+    preds: dict[int, set[int]] = defaultdict(set)
+    for source, targets in scc_out.items():
+        for target in targets:
+            preds[target].add(source)
+
+    column_start = {i: 0 for i in range(len(components))}
+    size = {i: len(components[i]) for i in range(len(components))}
+    for scc in ordered_sccs:
+        if preds[scc]:
+            column_start[scc] = max(column_start[pred] + size[pred] for pred in preds[scc])
+
+    columns: dict[str, int] = {}
+    for scc, component in enumerate(components):
+        members = sorted(component, key=lambda key: (labels[key], key))
+        for offset, key in enumerate(members):
+            columns[key] = column_start[scc] + offset
+    return columns
+
+
 def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     """Return positioned nodes and directed edges for the saved graph.
 
     Rank 0 holds sources. Each downstream node sits in a later column than
-    every upstream node that feeds it. An empty edge list yields an empty graph.
+    every upstream node that feeds it, including when a saved cycle is present.
+    An empty edge list yields an empty graph.
     """
     if not rows:
         return [], []
@@ -27,7 +116,6 @@ def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     labels: dict[str, str] = {}
     types: dict[str, str] = {}
     outgoing: dict[str, set[str]] = defaultdict(set)
-    indegree: dict[str, int] = defaultdict(int)
     edge_rows: list[tuple[int, str, str]] = []
 
     for row in rows:
@@ -37,33 +125,14 @@ def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
         labels[target] = str(row["downstream_name"])
         types[source] = str(row["upstream_type"])
         types[target] = str(row["downstream_type"])
-        if target not in outgoing[source]:
-            outgoing[source].add(target)
-            indegree[target] += 1
-        indegree.setdefault(source, 0)
+        outgoing[source].add(target)
+        outgoing.setdefault(target, set())
         edge_rows.append((int(row["id"]), source, target))
 
-    rank = {key: 0 for key in labels}
-    remaining = dict(indegree)
-    queue = deque(sorted(key for key, degree in remaining.items() if degree == 0))
-    seen = 0
-    while queue:
-        current = queue.popleft()
-        seen += 1
-        for nxt in sorted(outgoing[current]):
-            rank[nxt] = max(rank[nxt], rank[current] + 1)
-            remaining[nxt] -= 1
-            if remaining[nxt] == 0:
-                queue.append(nxt)
-    if seen < len(labels):
-        leftover_rank = max(rank.values(), default=0) + 1
-        for key, degree in remaining.items():
-            if degree > 0:
-                rank[key] = leftover_rank
-
+    column_of = _column_by_key(labels, outgoing)
     columns: dict[int, list[str]] = defaultdict(list)
-    for key in labels:
-        columns[rank[key]].append(key)
+    for key, column in column_of.items():
+        columns[column].append(key)
     for column in columns.values():
         column.sort(key=lambda key: (labels[key], key))
 
@@ -80,6 +149,7 @@ def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
                 {
                     "key": key,
                     "label": labels[key],
+                    "display_label": fit_node_label(labels[key]),
                     "node_type": types[key],
                     "x": x,
                     "y": y,

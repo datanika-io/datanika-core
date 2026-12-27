@@ -367,11 +367,14 @@ def _graph_node(node) -> rx.Component:
             stroke="var(--gray-7)",
         ),
         rx.el.text(
-            node.label,
+            node.display_label,
             x=node.x + 12,
             y=node.y + 32,
             fill="var(--gray-12)",
             font_size="13",
+            direction="ltr",
+            text_anchor="start",
+            custom_attrs={"data-ltr": "true"},
         ),
         custom_attrs={
             "class": "dag-graph-node",
@@ -430,6 +433,8 @@ def dependency_graph() -> rx.Component:
                     custom_attrs={
                         "role": "img",
                         "aria-label": _t["dag.graph_heading"],
+                        "data-ltr": "true",
+                        "direction": "ltr",
                     },
                 ),
                 rx.text(_t["dag.graph_empty"], size="2", color="var(--gray-11)"),

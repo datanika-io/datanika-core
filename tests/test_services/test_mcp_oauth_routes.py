@@ -302,6 +302,54 @@ class TestConsentAndToken:
         assert r.status_code == 401
         assert db_session.query(OAuthGrant).count() == 0
 
+    async def test_consent_does_not_commit_a_grant_after_the_account_stamp(
+        self, app, wired, db_session, jwt, user
+    ):
+        """The stamp check and the grant insert are not one step.
+
+        A credential update that lands after the check must not leave a live
+        grant from that request.
+        """
+        from datanika.models.mcp_oauth import OAuthGrant
+        from datanika.services.user_service import UserService
+
+        real_grant = McpOAuthService.grant_consent
+
+        def _stamp_then_grant(svc_self, session, **kwargs):
+            user.password_changed_at = datetime.now(UTC) + timedelta(minutes=5)
+            UserService(AuthService(_SECRET)).revoke_member_credentials(session, user.id)
+            session.flush()
+            return real_grant(svc_self, session, **kwargs)
+
+        _verifier, challenge = _pkce()
+        with (
+            patch("datanika.services.mcp_oauth_routes.settings.secret_key", _SECRET),
+            patch.object(McpOAuthService, "grant_consent", _stamp_then_grant),
+        ):
+            async with await _client(app) as c:
+                reg = await c.post(
+                    "/oauth/register",
+                    json={"client_name": "Claude.ai", "redirect_uris": [_REDIRECT]},
+                )
+                r = await c.post(
+                    "/api/oauth/consent",
+                    headers={"Authorization": f"Bearer {jwt}"},
+                    json={
+                        "client_id": reg.json()["client_id"],
+                        "redirect_uri": _REDIRECT,
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                    },
+                )
+
+        live = (
+            db_session.query(OAuthGrant)
+            .filter(OAuthGrant.user_id == user.id, OAuthGrant.revoked_at.is_(None))
+            .all()
+        )
+        assert r.status_code == 401
+        assert live == []
+
     async def test_full_flow_issues_a_token(self, app, wired, jwt):
         with patch("datanika.services.mcp_oauth_routes.settings.secret_key", _SECRET):
             async with await _client(app) as c:

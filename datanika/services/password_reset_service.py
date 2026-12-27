@@ -138,7 +138,7 @@ class PasswordResetService:
         if row is None:
             return None
 
-        user = self._users.get_user(session, row.user_id)
+        user = self._users.get_user_for_update(session, row.user_id)
         if user is None or not user.is_active:
             return None
 

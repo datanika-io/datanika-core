@@ -133,21 +133,29 @@ def test_a_late_unreadable_broker_announces_no_failure(svc, db_session, org, mon
     second = _pending(svc, db_session, org, age=timedelta(minutes=10))
     announced: list[str] = []
     monkeypatch.setattr("datanika.hooks.announce", lambda event, **_kwargs: announced.append(event))
+    writes = {"n": 0}
+    real_fail = ExecutionService.fail_run
 
-    class _FailsAfterFirstRow:
-        def __init__(self):
-            self.reads = 0
+    def _count_fail(self, *args, **kwargs):
+        result = real_fail(self, *args, **kwargs)
+        writes["n"] += 1
+        return result
 
+    monkeypatch.setattr(
+        "datanika.services.pending_queue_sweep.ExecutionService.fail_run",
+        _count_fail,
+    )
+
+    class _FailsAfterFirstWrite:
         def run_ids_held(self) -> set[int]:
-            self.reads += 1
-            # Initial read, snapshot, and the first row's re-read succeed.
-            # The next row's re-read cannot see the broker.
-            if self.reads >= 4:
+            if writes["n"] >= 1:
                 raise BrokerUnreadableError("broker read failed")
             return set()
 
+    nested = db_session.begin_nested()
     with pytest.raises(BrokerUnreadableError):
-        sweep_pending_runs_whose_message_is_gone(db_session, broker=_FailsAfterFirstRow())
+        sweep_pending_runs_whose_message_is_gone(db_session, broker=_FailsAfterFirstWrite())
+    nested.rollback()
 
     assert announced == []
     db_session.refresh(first)
@@ -156,6 +164,39 @@ def test_a_late_unreadable_broker_announces_no_failure(svc, db_session, org, mon
     assert second.status == RunStatus.PENDING
     assert first.error_message is None
     assert second.error_message is None
+
+
+def test_a_message_that_returns_while_an_earlier_row_is_failed_keeps_the_later_row_pending(
+    svc, db_session, org, monkeypatch
+):
+    from datanika.services.execution_service import ExecutionService
+    from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
+
+    first = _pending(svc, db_session, org, age=timedelta(minutes=10))
+    second = _pending(svc, db_session, org, age=timedelta(minutes=10))
+    broker = _Broker()
+    real_fail = ExecutionService.fail_run
+
+    def _fail_then_republish(self, session, org_id, run_id, *args, **kwargs):
+        result = real_fail(self, session, org_id, run_id, *args, **kwargs)
+        # The other run's message can return while this row is being failed.
+        broker.held.update({first.id, second.id})
+        return result
+
+    monkeypatch.setattr(ExecutionService, "fail_run", _fail_then_republish)
+
+    swept = sweep_pending_runs_whose_message_is_gone(db_session, broker=broker)
+
+    db_session.refresh(first)
+    db_session.refresh(second)
+    statuses = {first.status, second.status}
+    assert swept == 1
+    assert statuses == {RunStatus.FAILED, RunStatus.PENDING}
+    pending = first if first.status == RunStatus.PENDING else second
+    failed = second if pending is first else first
+    assert pending.error_message is None
+    assert pending.finished_at is None
+    assert failed.error_message == QUEUE_MESSAGE_LOST
 
 
 def test_a_message_published_during_the_sweep_keeps_the_row_pending(svc, db_session, org):

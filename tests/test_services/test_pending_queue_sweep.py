@@ -123,6 +123,41 @@ def test_an_unreadable_broker_does_not_fail_a_pending_row(svc, db_session, org):
     assert run.error_message is None
 
 
+def test_a_late_unreadable_broker_announces_no_failure(svc, db_session, org, monkeypatch):
+    from datanika.services.pending_queue_sweep import (
+        BrokerUnreadableError,
+        sweep_pending_runs_whose_message_is_gone,
+    )
+
+    first = _pending(svc, db_session, org, age=timedelta(minutes=10))
+    second = _pending(svc, db_session, org, age=timedelta(minutes=10))
+    announced: list[str] = []
+    monkeypatch.setattr("datanika.hooks.announce", lambda event, **_kwargs: announced.append(event))
+
+    class _FailsAfterFirstRow:
+        def __init__(self):
+            self.reads = 0
+
+        def run_ids_held(self) -> set[int]:
+            self.reads += 1
+            # Initial read, snapshot, and the first row's re-read succeed.
+            # The next row's re-read cannot see the broker.
+            if self.reads >= 4:
+                raise BrokerUnreadableError("broker read failed")
+            return set()
+
+    with pytest.raises(BrokerUnreadableError):
+        sweep_pending_runs_whose_message_is_gone(db_session, broker=_FailsAfterFirstRow())
+
+    assert announced == []
+    db_session.refresh(first)
+    db_session.refresh(second)
+    assert first.status == RunStatus.PENDING
+    assert second.status == RunStatus.PENDING
+    assert first.error_message is None
+    assert second.error_message is None
+
+
 def test_a_message_published_during_the_sweep_keeps_the_row_pending(svc, db_session, org):
     from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
 

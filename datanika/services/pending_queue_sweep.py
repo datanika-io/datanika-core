@@ -78,8 +78,11 @@ def sweep_pending_runs_whose_message_is_gone(
     # fail only a run that is still absent.
     held = _held(reader)
 
-    service = ExecutionService()
-    failed = 0
+    # Decide every row while the broker can still be read. `fail_run` announces
+    # `run.failed` after it flushes, and the task commits only after this
+    # function returns. A later unreadable read must not leave those notices
+    # behind a rollback.
+    to_fail: list[tuple[int, int]] = []
     for run_id, org_id, created_at in candidates:
         created = created_at
         if created.tzinfo is None:
@@ -89,9 +92,20 @@ def sweep_pending_runs_whose_message_is_gone(
         if run_id in held:
             continue
         # A dispatch can publish after the snapshot above. Read again for this
-        # row immediately before the write.
+        # row before any write.
         if run_id in _held(reader):
             continue
+        to_fail.append((run_id, org_id))
+
+    # One last full read immediately before the writes. A message that landed
+    # while the rows were being decided keeps its run pending. An unreadable
+    # broker still raises here, before any `fail_run`.
+    held = _held(reader)
+    to_fail = [(run_id, org_id) for run_id, org_id in to_fail if run_id not in held]
+
+    service = ExecutionService()
+    failed = 0
+    for run_id, org_id in to_fail:
         result = service.fail_run(
             session,
             org_id,

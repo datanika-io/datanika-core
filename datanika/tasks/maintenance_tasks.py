@@ -64,6 +64,24 @@ def sweep_dependency_waits_task() -> int:
         session.close()
 
 
+@celery_app.task(name="datanika.sweep_pending_queue_messages")
+def sweep_pending_queue_messages_task() -> int:
+    """Fail a pending run whose queue message is gone.
+
+    An unreadable broker raises. The task does not guess from the row's age.
+    """
+    from datanika.db import get_sync_session
+    from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
+
+    session = get_sync_session()
+    try:
+        found = sweep_pending_runs_whose_message_is_gone(session)
+        session.commit()
+        return found
+    finally:
+        session.close()
+
+
 @celery_app.task(name="datanika.run_maintenance")
 def run_maintenance_task() -> dict:
     """Hourly maintenance: clean orphaned dlt dirs, dbt artifacts, archives, spent tokens.

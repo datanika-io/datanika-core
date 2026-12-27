@@ -482,6 +482,7 @@
   "runs.wait_upstream_failed": "{name} failed, so this run did not start. Upstream run: {run_id}.",
   "runs.wait_upstream_cancelled": "{name} was cancelled, so this run did not start. Upstream run: {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} had no successful run in its time window, so this run did not start.",
+  "runs.queue_message_lost": "This run did not start: its queue message was lost before a worker took it. Nothing was read or loaded. Run it again.",
   "dag.add_dependency": "Add Dependency",
   "dag.upstream_type": "Upstream Type",
   "dag.upstream_name": "Upstream Name",

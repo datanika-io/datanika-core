@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} a échoué, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.",
   "runs.wait_upstream_cancelled": "{name} a été annulée, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} n'avait pas d'exécution réussie dans sa fenêtre de temps, donc cette exécution n'a pas démarré.",
+  "runs.queue_message_lost": "Cette exécution n'a pas démarré : son message de file a été perdu avant qu'un worker ne le prenne. Rien n'a été lu ni chargé. Relancez-la.",
   "dag.add_dependency": "Ajouter une dépendance",
   "dag.upstream_type": "Type amont",
   "dag.upstream_name": "Nom amont",

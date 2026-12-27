@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} ist fehlgeschlagen, daher hat diese Ausführung nicht begonnen. Vorgelagerte Ausführung: {run_id}.",
   "runs.wait_upstream_cancelled": "{name} wurde abgebrochen, daher hat diese Ausführung nicht begonnen. Vorgelagerte Ausführung: {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} hatte keine erfolgreiche Ausführung in ihrem Zeitfenster, daher hat diese Ausführung nicht begonnen.",
+  "runs.queue_message_lost": "Diese Ausführung hat nicht begonnen: ihre Warteschlangennachricht ging verloren, bevor ein Worker sie übernommen hat. Es wurde nichts gelesen oder geladen. Starten Sie sie erneut.",
   "dag.add_dependency": "Abhängigkeit hinzufügen",
   "dag.upstream_type": "Upstream-Typ",
   "dag.upstream_name": "Upstream-Name",

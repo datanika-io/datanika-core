@@ -394,6 +394,8 @@
   "dag.downstream": "Downstream",
   "dag.ph_name": "Nombre",
   "dag.check_timeframe": "Plazo de verificación",
+  "dag.graph_heading": "Grafo de dependencias",
+  "dag.graph_empty": "No hay dependencias guardadas para dibujar.",
   "models.no_models": "No se encontraron modelos. Ejecute una carga o transformación para llenar el catálogo.",
   "models.no_models_after_load": "No se encontraron modelos, pero una ejecución anterior cargó filas. Abre esa ejecución y revisa tu registro: el esquema de destino en el que escribió puede haberse eliminado, renombrado o configurado incorrectamente en la conexión.",
   "models.catalog_unreadable": "«{upload}» se ejecutó correctamente, pero el catálogo no pudo leer su destino, así que sus tablas no aparecen aquí. No hace falta cambiar la conexión, y el registro de la ejecución muestra lo que cargó.",

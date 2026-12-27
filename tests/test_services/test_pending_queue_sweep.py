@@ -123,6 +123,30 @@ def test_an_unreadable_broker_does_not_fail_a_pending_row(svc, db_session, org):
     assert run.error_message is None
 
 
+def test_a_message_published_during_the_sweep_keeps_the_row_pending(svc, db_session, org):
+    from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
+
+    run = _pending(svc, db_session, org, age=timedelta(minutes=10))
+
+    class _LateBroker:
+        def __init__(self):
+            self.reads = 0
+
+        def run_ids_held(self) -> set[int]:
+            self.reads += 1
+            if self.reads >= 3:
+                return {run.id}
+            return set()
+
+    swept = sweep_pending_runs_whose_message_is_gone(db_session, broker=_LateBroker())
+
+    db_session.refresh(run)
+    assert swept == 0
+    assert run.status == RunStatus.PENDING
+    assert run.error_message is None
+    assert run.finished_at is None
+
+
 def test_a_cancelled_row_stays_cancelled(svc, db_session, org):
     from datanika.services.pending_queue_sweep import sweep_pending_runs_whose_message_is_gone
 

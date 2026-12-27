@@ -88,6 +88,10 @@ def sweep_pending_runs_whose_message_is_gone(
             continue
         if run_id in held:
             continue
+        # A dispatch can publish after the snapshot above. Read again for this
+        # row immediately before the write.
+        if run_id in _held(reader):
+            continue
         result = service.fail_run(
             session,
             org_id,

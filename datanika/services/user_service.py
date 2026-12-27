@@ -13,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from datanika.config import settings
 from datanika.errors import UserFacingError
+from datanika.models.api_key import ApiKey
 from datanika.models.audit_log import AuditAction, AuditLog
 from datanika.models.base import Base
 from datanika.models.invitation import Invitation, InvitationStatus
+from datanika.models.mcp_oauth import OAuthGrant, OAuthToken
 from datanika.models.notification_channel import NotificationChannel
 from datanika.models.pii import InvitationPII, NotificationChannelPII, UserPII
 from datanika.models.user import MemberRole, Membership, Organization, User
@@ -262,32 +264,102 @@ class UserService:
         user.password_hash = self._auth.hash_password(new_password)
         user.password_changed_at = datetime.now(UTC)
         session.flush()
+        self.revoke_member_credentials(session, user.id)
         return user
+
+    def end_other_sessions(self, session: Session, user_id: int) -> User:
+        """Stamp the account so every other live session is refused on the next check."""
+        user = self.get_user(session, user_id)
+        if user is None or not user.is_active:
+            raise UserServiceError("User not found")
+        user.sessions_ended_at = datetime.now(UTC)
+        session.flush()
+        return user
+
+    def revoke_member_credentials(self, session: Session, user_id: int) -> None:
+        """Revoke this member's API keys and MCP grants.
+
+        Keys are org-scoped rows owned by ``user_id``. Another member's keys
+        stay. MCP consent mints one of those keys per grant, so revoking the
+        grant, its tokens, and that key ends the MCP connection.
+        """
+        now = datetime.now(UTC)
+        keys = session.execute(
+            select(ApiKey).where(ApiKey.user_id == user_id, ApiKey.deleted_at.is_(None))
+        ).scalars()
+        for key in keys:
+            key.deleted_at = now
+
+        grants = session.execute(
+            select(OAuthGrant).where(
+                OAuthGrant.user_id == user_id,
+                OAuthGrant.revoked_at.is_(None),
+                OAuthGrant.deleted_at.is_(None),
+            )
+        ).scalars()
+        for grant in grants:
+            grant.revoked_at = now
+            tokens = session.execute(
+                select(OAuthToken).where(
+                    OAuthToken.grant_id == grant.id,
+                    OAuthToken.revoked_at.is_(None),
+                    OAuthToken.deleted_at.is_(None),
+                )
+            ).scalars()
+            for token in tokens:
+                token.revoked_at = now
+            minted = session.get(ApiKey, grant.api_key_id)
+            if minted is not None and minted.deleted_at is None:
+                minted.deleted_at = now
+        session.flush()
+
+    @staticmethod
+    def notify_password_updated(session: Session, user: User) -> None:
+        """Queue mail to the account owner. A missing relay is a no-op at send time."""
+        email, _name = UserService.account_address(session, user)
+        if not email:
+            return
+        from datanika.tasks.email_tasks import send_password_changed_email_task
+
+        try:
+            send_password_changed_email_task.delay(email)
+        except Exception:
+            logger.exception("Could not queue password-update mail for user id=%s", user.id)
+
+    @staticmethod
+    def _aware_stamp(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
     @staticmethod
     def token_issued_before_password_change(user: User, payload: dict) -> bool:
-        """Whether ``payload`` was minted before this account's last password write.
+        """Whether ``payload`` was minted before this account's last session stamp.
 
         Shared by access-token revalidation and refresh-token redemption so the
-        two paths cannot drift. ``iat`` is whole seconds while
-        ``password_changed_at`` has microseconds, so the boundary is floored to
-        the second. Without that, a token minted in the same second as the
-        change would be refused, including the pair reissued to the session
-        that just changed the password.
+        two paths cannot drift. The stamp is the later of
+        ``password_changed_at`` and ``sessions_ended_at``. ``iat`` is whole
+        seconds while those columns have microseconds, so the boundary is
+        floored to the second. Without that, a token minted in the same second
+        as the change would be refused, including the pair reissued to the
+        session that just changed the password.
 
         A missing ``iat`` is treated as older than any stamp: a token we cannot
-        date must not outlive a credential update. A NULL ``password_changed_at``
-        (OAuth-only, never chose a password) revokes nothing.
+        date must not outlive a credential update. Both stamps NULL (OAuth-only,
+        never chose a password, never ended other sessions) revokes nothing.
         """
-        changed_at = user.password_changed_at
-        if changed_at is None:
+        stamps = [
+            UserService._aware_stamp(user.password_changed_at),
+            UserService._aware_stamp(user.sessions_ended_at),
+        ]
+        present = [stamp for stamp in stamps if stamp is not None]
+        if not present:
             return False
-        if changed_at.tzinfo is None:
-            changed_at = changed_at.replace(tzinfo=UTC)
+        cutoff = max(present)
         issued_at = payload.get("iat")
         if issued_at is None:
             return True
-        return int(issued_at) < int(changed_at.replace(microsecond=0).timestamp())
+        return int(issued_at) < int(cutoff.replace(microsecond=0).timestamp())
 
     def redeem_refresh_token(
         self, session: Session, refresh_token: str, org_id: int | None = None

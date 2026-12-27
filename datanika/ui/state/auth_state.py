@@ -891,12 +891,13 @@ class AuthState(rx.State):
     def _revalidate_session(self) -> bool:
         """Whether this session may continue — renewing the access token if needed.
 
-        A live access token is decoded, then checked against
-        ``users.password_changed_at`` through
+        A live access token is decoded, then checked against the later of
+        ``users.password_changed_at`` and ``users.sessions_ended_at`` through
         ``UserService.token_issued_before_password_change``. That is the same
-        helper ``redeem_refresh_token`` uses, so a password change or reset
-        ends every other session on the next revalidation rather than waiting
-        for the access token to expire.
+        helper ``redeem_refresh_token`` uses, so a password change, a reset,
+        an email update, or the account action that ends other sessions
+        takes effect on the next revalidation rather than waiting for the
+        access token to expire.
 
         An aged-out access token still renews through
         ``UserService.redeem_refresh_token``.

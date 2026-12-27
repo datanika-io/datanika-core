@@ -110,6 +110,12 @@ class EmailService:
         text = _PASSWORD_RESET_TEXT.format(url=url, app_name="Datanika")
         return self.send(to, "Set a new password — Datanika", html, text_body=text)
 
+    def send_password_changed_email(self, to: str) -> bool:
+        """Tell the account owner that the password was updated."""
+        html = _PASSWORD_CHANGED_TEMPLATE.format(app_name="Datanika")
+        text = _PASSWORD_CHANGED_TEXT.format(app_name="Datanika")
+        return self.send(to, "Your password was updated — Datanika", html, text_body=text)
+
     def send_email_change_email(self, to: str, token: str) -> bool:
         """Send the confirm-your-new-address link (SPEC_EMAIL_CHANGE).
 
@@ -255,6 +261,35 @@ This link expires in 60 minutes and can only be used once.
 
 If you didn't request this, you can ignore this email - nothing has changed
 and your current password still works.
+"""  # noqa: S105 - a plain-text email body, not a credential
+
+_PASSWORD_CHANGED_TEMPLATE = """\
+<!DOCTYPE html>
+<html>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; \
+max-width: 560px; margin: 0 auto; padding: 40px 20px;">
+  <h2 style="color: #1a1a2e;">Your password was updated</h2>
+  <p style="color: #444; line-height: 1.6;">
+    The password for this {app_name} account was just changed. Other signed-in
+    browsers have been signed out, and this account's API keys and MCP
+    connections were revoked.
+  </p>
+  <p style="color: #888; font-size: 13px;">
+    If you did this, you can ignore this email. If you did not, reset the
+    password from the sign-in page and review the account.
+  </p>
+</body>
+  </html>"""  # noqa: S105 - an HTML email body, not a credential
+
+_PASSWORD_CHANGED_TEXT = """\
+Your password was updated
+
+The password for this {app_name} account was just changed. Other signed-in
+browsers have been signed out, and this account's API keys and MCP
+connections were revoked.
+
+If you did this, you can ignore this email. If you did not, reset the
+password from the sign-in page and review the account.
 """  # noqa: S105 - a plain-text email body, not a credential
 
 _EMAIL_CHANGE_TEMPLATE = """\

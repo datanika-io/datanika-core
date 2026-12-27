@@ -837,5 +837,8 @@
   "account.delete_what_stays": "Wird aufbewahrt: Abrechnungsunterlagen, 7 Jahre lang, wie es das Steuerrecht verlangt. Was bereits in ein Data Warehouse in Ihrem eigenen Konto geschrieben wurde, bleibt unberührt — wir löschen niemals etwas aus Ihrem Warehouse.",
   "account.delete_backups_note": "Backups werden bis zu 30 Tage aufbewahrt und laufen dann ab. Wir bearbeiten keine Backups.",
   "account.delete_last_owner": "Sie sind der einzige Eigentümer von {org}. Übertragen Sie zuerst das Eigentum oder löschen Sie die Organisation.",
-  "account.delete_org_too": "{org} hat keine weiteren Mitglieder und wird daher zusammen mit Ihrem Konto gelöscht."
+  "account.delete_org_too": "{org} hat keine weiteren Mitglieder und wird daher zusammen mit Ihrem Konto gelöscht.",
+  "account.end_other_sessions": "Andere Sitzungen abmelden",
+  "account.end_other_sessions_help": "Damit werden alle anderen angemeldeten Browser beendet. Dieser Browser bleibt angemeldet.",
+  "account.other_sessions_ended": "Andere Sitzungen wurden abgemeldet."
 }

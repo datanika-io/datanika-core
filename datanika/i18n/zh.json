@@ -837,5 +837,8 @@
   "account.delete_what_stays": "保留：账单记录，保留 7 年，这是税法的要求。已写入你自己账户中数据仓库的任何内容都不受影响——我们绝不会从你的数据仓库中删除数据。",
   "account.delete_backups_note": "备份最多保留 30 天，随后过期。我们不会修改备份。",
   "account.delete_last_owner": "你是 {org} 的唯一所有者。请先转移所有权或删除该组织。",
-  "account.delete_org_too": "{org} 没有其他成员，因此它将随你的账户一并删除。"
+  "account.delete_org_too": "{org} 没有其他成员，因此它将随你的账户一并删除。",
+  "account.end_other_sessions": "退出其他会话",
+  "account.end_other_sessions_help": "这将结束其他已登录的浏览器。此浏览器保持登录。",
+  "account.other_sessions_ended": "其他会话已退出。"
 }

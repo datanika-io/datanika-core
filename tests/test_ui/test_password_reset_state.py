@@ -269,6 +269,7 @@ class TestSubmitNewPassword:
             patch.object(prs.settings, "smtp_host", "smtp.test"),
             patch.object(prs, "get_sync_session", return_value=_session_patch(db_session)),
             patch.object(prs, "_allow", return_value=allow),
+            patch("datanika.tasks.email_tasks.send_password_changed_email_task.delay"),
         ):
             st.router = MagicMock(headers=MagicMock(raw_headers={}))
             return PasswordResetState.submit_new_password.fn(
@@ -281,8 +282,23 @@ class TestSubmitNewPassword:
         svc = PasswordResetService(UserService(AuthService("k")))
         token = svc.request_reset(db_session, "alice@example.com")
         st = _state()
-        events = self._submit(st, db_session, token, "a whole new password")
+        queued = []
+        st.token = token
+        with (
+            patch.object(prs.settings, "smtp_host", "smtp.test"),
+            patch.object(prs, "get_sync_session", return_value=_session_patch(db_session)),
+            patch.object(prs, "_allow", return_value=True),
+            patch(
+                "datanika.tasks.email_tasks.send_password_changed_email_task.delay",
+                side_effect=lambda to: queued.append(to),
+            ),
+        ):
+            st.router = MagicMock(headers=MagicMock(raw_headers={}))
+            events = PasswordResetState.submit_new_password.fn(
+                st, {"password": "a whole new password", "confirm": "a whole new password"}
+            )
         assert "/login?reset=1" in str(events)
+        assert queued == ["alice@example.com"]
 
     def test_mismatched_confirmation_is_caught_before_anything_is_written(self, db_session, user):
         svc = PasswordResetService(UserService(AuthService("k")))

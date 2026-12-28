@@ -230,6 +230,25 @@ def csv_upload_replaces_table(dlt_config: dict) -> bool:
     return stored in (None, "", FULL_FETCH_WRITE_DISPOSITION)
 
 
+def csv_drop_schema_and_table(
+    destination_type,
+    destination_config: dict,
+    dataset_name: str,
+    table_name: str,
+) -> tuple[str, str]:
+    """Schema and table the CSV column drop must inspect.
+
+    ClickHouse has no schema level for a dlt dataset. The load lands in the
+    connection database as ``<dataset>___<table>`` (core#1818). Other
+    destinations keep the dataset as schema and the loader table name.
+    """
+    if destination_type == ConnectionType.CLICKHOUSE:
+        schema = destination_config.get("database") or "default"
+        table = f"{dataset_name}{CLICKHOUSE_DATASET_TABLE_SEPARATOR}{table_name}"
+        return schema, table
+    return dataset_name, table_name
+
+
 def file_glob_for_uploaded_file(
     original_name: str, source_type: str, configured_glob: str | None
 ) -> str | None:
@@ -657,11 +676,17 @@ def run_upload(
                         delimiter=dlt_config.get("delimiter") or ",",
                         encoding=dlt_config.get("encoding") or "utf-8-sig",
                     )
+                    drop_schema, drop_table = csv_drop_schema_and_table(
+                        dst_conn.connection_type,
+                        dst_config,
+                        dataset_name,
+                        dlt_config["table_name"],
+                    )
                     drop_replaced_file_columns(
                         dst_config,
                         dst_conn.connection_type,
-                        dataset_name,
-                        dlt_config["table_name"],
+                        drop_schema,
+                        drop_table,
                         incoming,
                     )
             finally:

@@ -156,7 +156,7 @@ test.describe(
         );
         await expect(page.getByLabel(DOWNSTREAM_NAME)).toHaveValue(modelName);
 
-        await expect(page.getByText(CHECK_TIMEFRAME, { exact: true })).toBeVisible();
+        await expect(page.getByRole("combobox", { name: CHECK_TIMEFRAME })).toBeVisible();
         await page.getByRole("spinbutton").fill(TIMEFRAME_MINUTES);
         await chooseRadixOption(page, CHECK_TIMEFRAME, "minutes");
 

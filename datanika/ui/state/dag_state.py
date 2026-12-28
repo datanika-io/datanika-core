@@ -46,6 +46,8 @@ class GraphEdgeItem(BaseModel):
     y1: int = 0
     x2: int = 0
     y2: int = 0
+    points: str = ""
+    path: str = ""
 
 
 class DagState(BaseState):

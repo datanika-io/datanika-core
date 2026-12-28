@@ -356,7 +356,18 @@ def dependency_table() -> rx.Component:
 
 
 def _graph_node(node) -> rx.Component:
+    clip_id = "dag-clip-" + node.key
     return rx.el.g(
+        rx.el.svg.title(node.label),
+        rx.el.svg.clip_path(
+            rx.el.rect(
+                x=node.x + 8,
+                y=node.y,
+                width=str(NODE_WIDTH - 16),
+                height=str(NODE_HEIGHT),
+            ),
+            id=clip_id,
+        ),
         rx.el.rect(
             x=node.x,
             y=node.y,
@@ -374,31 +385,46 @@ def _graph_node(node) -> rx.Component:
             font_size="13",
             direction="ltr",
             text_anchor="start",
-            custom_attrs={"data-ltr": "true"},
+            custom_attrs={
+                "data-ltr": "true",
+                "clip-path": "url(#" + clip_id + ")",
+            },
         ),
         custom_attrs={
             "class": "dag-graph-node",
             "data-node-key": node.key,
             "data-node-type": node.node_type,
+            "aria-label": node.label,
         },
     )
 
 
 def _graph_edge(edge) -> rx.Component:
-    return rx.el.line(
-        x1=edge.x1,
-        y1=edge.y1,
-        x2=edge.x2,
-        y2=edge.y2,
-        stroke="var(--accent-9)",
-        stroke_width="2",
-        custom_attrs={
-            "class": "dag-graph-edge",
-            "marker-end": "url(#dag-arrow)",
-            "data-edge-id": edge.id,
-            "data-source": edge.source,
-            "data-target": edge.target,
-        },
+    attrs = {
+        "class": "dag-graph-edge",
+        "marker-end": "url(#dag-arrow)",
+        "data-edge-id": edge.id,
+        "data-source": edge.source,
+        "data-target": edge.target,
+    }
+    return rx.cond(
+        edge.path,
+        rx.el.svg.path(
+            d=edge.path,
+            fill="none",
+            stroke="var(--accent-9)",
+            stroke_width="2",
+            custom_attrs=attrs,
+        ),
+        rx.el.line(
+            x1=edge.x1,
+            y1=edge.y1,
+            x2=edge.x2,
+            y2=edge.y2,
+            stroke="var(--accent-9)",
+            stroke_width="2",
+            custom_attrs=attrs,
+        ),
     )
 
 

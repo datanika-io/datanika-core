@@ -162,3 +162,112 @@ def test_graph_labels_stay_ltr_inside_the_node():
     assert "data-ltr" in graph
     assert "display_label" in node
     assert 'direction="ltr"' in node or "direction: ltr" in module
+
+
+def _cycle_rows_with_skip_edge() -> list[dict]:
+    return [
+        {
+            "id": 1,
+            "upstream_type": "transformation",
+            "upstream_id": 1,
+            "upstream_name": "transformation: a",
+            "downstream_type": "transformation",
+            "downstream_id": 2,
+            "downstream_name": "transformation: b",
+        },
+        {
+            "id": 2,
+            "upstream_type": "transformation",
+            "upstream_id": 2,
+            "upstream_name": "transformation: b",
+            "downstream_type": "transformation",
+            "downstream_id": 1,
+            "downstream_name": "transformation: a",
+        },
+        {
+            "id": 3,
+            "upstream_type": "transformation",
+            "upstream_id": 1,
+            "upstream_name": "transformation: a",
+            "downstream_type": "pipeline",
+            "downstream_id": 3,
+            "downstream_name": "pipeline: after",
+        },
+    ]
+
+
+def test_cycle_back_edge_lands_on_the_target_facing_the_source():
+    from datanika.ui.dag_layout import NODE_WIDTH, layout_dependency_graph
+
+    nodes, edges = layout_dependency_graph(_cycle_rows_with_skip_edge())
+    by_key = {n["key"]: n for n in nodes}
+    back = next(
+        edge
+        for edge in edges
+        if edge["source"] == "transformation:2" and edge["target"] == "transformation:1"
+    )
+    source = by_key["transformation:2"]
+    target = by_key["transformation:1"]
+    assert target["x"] < source["x"]
+    assert back["x1"] == source["x"], (
+        "a back edge must leave the source on the side facing the target"
+    )
+    assert back["x2"] == target["x"] + NODE_WIDTH, (
+        "a back edge must arrive on the target side facing the source"
+    )
+
+
+def test_skip_column_edge_does_not_run_through_the_intervening_node():
+    from datanika.ui.dag_layout import NODE_HEIGHT, layout_dependency_graph
+
+    nodes, edges = layout_dependency_graph(_cycle_rows_with_skip_edge())
+    by_key = {n["key"]: n for n in nodes}
+    skip = next(
+        edge
+        for edge in edges
+        if edge["source"] == "transformation:1" and edge["target"] == "pipeline:3"
+    )
+    intervening = by_key["transformation:2"]
+    points = skip.get("points") or ""
+    assert points, "an edge that skips a column must route around the intervening node"
+    ys = [int(pair.split(",")[1]) for pair in points.split()]
+    top = intervening["y"]
+    bottom = intervening["y"] + NODE_HEIGHT
+    assert any(y < top or y > bottom for y in ys), (
+        "the routed edge must leave the intervening node box"
+    )
+
+
+def test_wide_glyphs_do_not_keep_a_full_width_label():
+    from datanika.ui.dag_layout import NODE_WIDTH, fit_node_label, layout_dependency_graph
+
+    wide = "pipeline: " + ("汉" * 14)
+    assert len(wide) == 24
+    fitted = fit_node_label(wide)
+    assert fitted != wide
+    assert fitted.endswith("…")
+    nodes, _edges = layout_dependency_graph(
+        [
+            {
+                "id": 1,
+                "upstream_type": "upload",
+                "upstream_id": 10,
+                "upstream_name": "upload: orders",
+                "downstream_type": "pipeline",
+                "downstream_id": 30,
+                "downstream_name": wide,
+            }
+        ]
+    )
+    node = next(n for n in nodes if n["key"] == "pipeline:30")
+    assert node["display_label"] != wide
+    graph = inspect.getsource(dag_page_module.dependency_graph)
+    drawn = inspect.getsource(dag_page_module._graph_node)
+    assert "clipPath" in graph or "clip-path" in drawn or "clip_path" in drawn
+    assert NODE_WIDTH == 220
+
+
+def test_truncated_node_keeps_the_full_label_available():
+    node = inspect.getsource(dag_page_module._graph_node)
+    assert "node.label" in node
+    assert "title" in node or "aria-label" in node

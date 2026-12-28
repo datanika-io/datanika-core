@@ -213,9 +213,17 @@ def csv_upload_replaces_table(dlt_config: dict) -> bool:
     """Whether this CSV load replaces the destination table.
 
     File sources hide Write Disposition. The loader uses replace unless raw
-    JSON or the API stored an explicit append or merge (core#1336). Dropping
-    columns the new file omitted is only correct after a replace (core#1817).
+    JSON or the API stored an explicit append or merge (core#1336). A
+    ``merge_config`` on the default full-database mode makes the loader merge
+    or append instead, even when the stored disposition is missing or replace.
+    Dropping columns the new file omitted is only correct after a replace
+    (core#1817).
     """
+    if (
+        dlt_config.get("merge_config")
+        and dlt_config.get("mode", "full_database") == "full_database"
+    ):
+        return False
     if is_serialized_form_default(dlt_config):
         return True
     stored = dlt_config.get("write_disposition")

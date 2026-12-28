@@ -1,8 +1,9 @@
-"""An append CSV load must keep columns the new file omitted (core#1817).
+"""An append or merge CSV load must keep columns the new file omitted (core#1817).
 
 ``drop_replaced_file_columns`` exists so a replacement file that renamed a
-column makes the old model fail. An append load does not replace the table:
-earlier rows still hold the omitted column. Dropping it deletes those values.
+column makes the old model fail. An append or merge load does not replace the
+table: earlier rows still hold the omitted column. Dropping it deletes those
+values.
 """
 
 from __future__ import annotations
@@ -141,6 +142,39 @@ def test_append_csv_that_omits_a_column_keeps_earlier_values(upload_env):
 
     columns = _user_columns(upload_env["destination_path"])
     assert "amount" in columns, "append load dropped amount; earlier rows still hold that column"
+    paid_rows, paid_total = _paid_amount_query(upload_env["destination_path"])
+    assert paid_rows == 7
+    assert paid_total is not None
+
+
+def test_merge_config_csv_that_omits_a_column_keeps_earlier_values(upload_env):
+    first = _run(upload_env)
+    assert first.status.value == "success", first.error_message
+    assert "amount" in _user_columns(upload_env["destination_path"])
+
+    uploaded = upload_env["files"].save_file(
+        upload_env["session"],
+        upload_env["org"].id,
+        "orders_merge.csv",
+        _APPEND_WITHOUT_AMOUNT,
+    )
+    upload_env["source"].config_encrypted = upload_env["encryption"].encrypt(
+        {"uploaded_file_id": uploaded.id}
+    )
+    upload_env["upload"].dlt_config = {
+        "uploaded_file_id": uploaded.id,
+        "table_name": "orders",
+        "merge_config": {"orders": {"primary_key": "order_id"}},
+    }
+    upload_env["session"].flush()
+
+    second = _run(upload_env)
+    assert second.status.value == "success", second.error_message
+
+    columns = _user_columns(upload_env["destination_path"])
+    assert "amount" in columns, (
+        "merge_config load dropped amount; earlier rows still hold that column"
+    )
     paid_rows, paid_total = _paid_amount_query(upload_env["destination_path"])
     assert paid_rows == 7
     assert paid_total is not None

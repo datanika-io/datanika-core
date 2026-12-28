@@ -11,6 +11,8 @@ A read that cannot finish is not an empty broker.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from typing import Any
 
@@ -56,6 +58,19 @@ def _run_id_from_envelope(envelope: object) -> int | None:
         raise BrokerUnreadableError("broker payload headers were not a mapping")
     task = headers.get("task")
     body = envelope.get("body")
+    properties = envelope.get("properties") or {}
+    if not isinstance(properties, dict):
+        raise BrokerUnreadableError("broker payload properties were not a mapping")
+    body_encoding = properties.get("body_encoding")
+    if body_encoding == "base64":
+        if isinstance(body, str):
+            body = body.encode("ascii")
+        if not isinstance(body, bytes):
+            raise BrokerUnreadableError("broker payload body was not base64")
+        try:
+            body = base64.b64decode(body, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise BrokerUnreadableError("broker payload body was not base64") from exc
     if isinstance(body, bytes):
         body = body.decode("utf-8")
     if isinstance(body, str):

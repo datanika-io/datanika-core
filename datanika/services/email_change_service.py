@@ -177,7 +177,7 @@ class EmailChangeService:
         row = self.validate_token(session, raw_token)
         if row is None:
             return None
-        user = self._users.get_user(session, row.user_id)
+        user = self._users.get_user_for_update(session, row.user_id)
         if user is None or not user.is_active or user.deleted_at is not None:
             return None
         pii = self._users.get_user_pii(session, user.id)
@@ -201,6 +201,10 @@ class EmailChangeService:
         # The click is the proof. Asking them to verify the same address again
         # is a second copy of this flow.
         user.email_verified = True
+        # Other sessions end on the next revalidation. The confirming browser
+        # is not necessarily signed in, so this write is the stamp, not a
+        # token reissue.
+        user.sessions_ended_at = datetime.now(UTC)
         session.flush()
         return user
 

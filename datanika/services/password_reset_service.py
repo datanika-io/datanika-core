@@ -138,7 +138,7 @@ class PasswordResetService:
         if row is None:
             return None
 
-        user = self._users.get_user(session, row.user_id)
+        user = self._users.get_user_for_update(session, row.user_id)
         if user is None or not user.is_active:
             return None
 
@@ -160,6 +160,7 @@ class PasswordResetService:
 
         user.password_hash = self._users._auth.hash_password(new_password)
         user.password_changed_at = datetime.now(UTC)
+        self._users.revoke_member_credentials(session, user.id)
         # Reaching this line means somebody followed a link we mailed to the
         # address on file, which is precisely the evidence ``email_verified``
         # records — the same proof ``/api/verify-email`` collects, by a

@@ -10,6 +10,7 @@ from datanika.services.encryption import EncryptionService
 from datanika.services.pipeline_service import PipelineService
 from datanika.services.transformation_service import TransformationService
 from datanika.services.upload_service import UploadService
+from datanika.ui.dag_layout import graph_canvas_size, layout_dependency_graph
 from datanika.ui.state.base_state import BaseState, get_sync_session
 
 
@@ -26,8 +27,35 @@ class DependencyItem(BaseModel):
     check_timeframe_display: str = ""
 
 
+class GraphNodeItem(BaseModel):
+    key: str = ""
+    label: str = ""
+    display_label: str = ""
+    node_type: str = ""
+    x: int = 0
+    y: int = 0
+    canvas_width: int = 0
+    canvas_height: int = 0
+
+
+class GraphEdgeItem(BaseModel):
+    id: int = 0
+    source: str = ""
+    target: str = ""
+    x1: int = 0
+    y1: int = 0
+    x2: int = 0
+    y2: int = 0
+    points: str = ""
+    path: str = ""
+
+
 class DagState(BaseState):
     dependencies: list[DependencyItem] = []
+    graph_nodes: list[GraphNodeItem] = []
+    graph_edges: list[GraphEdgeItem] = []
+    graph_width: int = 0
+    graph_height: int = 0
     form_upstream_type: str = "upload"
     form_upstream_name: str = ""
     form_downstream_type: str = "transformation"
@@ -325,6 +353,12 @@ class DagState(BaseState):
                 )
                 for d in rows
             ]
+        laid_nodes, laid_edges = layout_dependency_graph(
+            [item.model_dump() for item in self.dependencies]
+        )
+        self.graph_nodes = [GraphNodeItem(**node) for node in laid_nodes]
+        self.graph_edges = [GraphEdgeItem(**edge) for edge in laid_edges]
+        self.graph_width, self.graph_height = graph_canvas_size(laid_nodes)
         self.error_message = ""
         await self._load_node_options()
 

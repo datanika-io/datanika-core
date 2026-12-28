@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} a échoué, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.",
   "runs.wait_upstream_cancelled": "{name} a été annulée, donc cette exécution n'a pas démarré. Exécution en amont : {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} n'avait pas d'exécution réussie dans sa fenêtre de temps, donc cette exécution n'a pas démarré.",
+  "runs.queue_message_lost": "Cette exécution n'a pas démarré : son message de file a été perdu avant qu'un worker ne le prenne. Rien n'a été lu ni chargé. Relancez-la.",
   "dag.add_dependency": "Ajouter une dépendance",
   "dag.upstream_type": "Type amont",
   "dag.upstream_name": "Nom amont",
@@ -393,6 +394,8 @@
   "dag.downstream": "Aval",
   "dag.ph_name": "Nom",
   "dag.check_timeframe": "Délai de vérification",
+  "dag.graph_heading": "Graphe de dépendances",
+  "dag.graph_empty": "Aucune dépendance enregistrée à afficher.",
   "models.no_models": "Aucun modèle trouvé. Exécutez un chargement ou une transformation pour remplir le catalogue.",
   "models.no_models_after_load": "Aucun modèle trouvé, alors qu'une exécution précédente a chargé des lignes. Ouvrez cette exécution et consultez son journal — le schéma de destination dans lequel elle a écrit a peut-être été supprimé, renommé ou mal configuré sur la connexion.",
   "models.catalog_unreadable": "« {upload} » s’est exécuté avec succès, mais le catalogue n’a pas pu lire sa destination : ses tables ne sont donc pas listées ici. La connexion n’a pas besoin d’être modifiée, et le journal de l’exécution indique ce qu’elle a chargé.",
@@ -837,5 +840,8 @@
   "account.delete_what_stays": "Conservés : les documents de facturation, pendant 7 ans, comme l'exige la loi fiscale. Tout ce qui a déjà été écrit dans un entrepôt de données de votre propre compte reste intact — nous ne supprimons jamais rien de votre entrepôt.",
   "account.delete_backups_note": "Les sauvegardes sont conservées jusqu'à 30 jours, puis elles expirent. Nous ne modifions pas les sauvegardes.",
   "account.delete_last_owner": "Vous êtes le seul propriétaire de {org}. Transférez d'abord la propriété ou supprimez l'organisation.",
-  "account.delete_org_too": "{org} n'a aucun autre membre : elle sera donc supprimée avec votre compte."
+  "account.delete_org_too": "{org} n'a aucun autre membre : elle sera donc supprimée avec votre compte.",
+  "account.end_other_sessions": "Déconnecter les autres sessions",
+  "account.end_other_sessions_help": "Cela met fin à tous les autres navigateurs connectés. Ce navigateur reste connecté.",
+  "account.other_sessions_ended": "Les autres sessions ont été déconnectées."
 }

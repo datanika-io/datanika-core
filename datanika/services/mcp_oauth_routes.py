@@ -202,7 +202,7 @@ async def consent(request: Request) -> Response:
     users = UserService(auth_svc)
 
     with _get_session() as session:
-        user = users.get_user(session, int(claims.get("user_id", 0)))
+        user = users.get_user_for_update(session, int(claims.get("user_id", 0)))
         if (
             user is None
             or not user.is_active
@@ -226,6 +226,10 @@ async def consent(request: Request) -> Response:
             )
         except McpOAuthError as exc:
             return _oauth_error(exc)
+        session.refresh(user)
+        if not user.is_active or users.token_issued_before_password_change(user, claims):
+            session.rollback()
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
         session.commit()
 
     return JSONResponse(

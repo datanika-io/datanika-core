@@ -38,7 +38,7 @@ def _user_session():
     """Revalidation now loads the token's user; this file is not about that read."""
     session = MagicMock()
     session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
-        id=_USER_ID, is_active=True, password_changed_at=None
+        id=_USER_ID, is_active=True, password_changed_at=None, sessions_ended_at=None
     )
     ctx = MagicMock()
     ctx.__enter__.return_value = session

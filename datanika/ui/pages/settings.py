@@ -521,6 +521,32 @@ def account_card() -> rx.Component:
                 reset_on_submit=True,
                 width="100%",
             ),
+            rx.vstack(
+                rx.text(_t["account.end_other_sessions"], size="2", weight="bold"),
+                rx.text(
+                    _t["account.end_other_sessions_help"],
+                    size="2",
+                    color="var(--gray-11)",
+                ),
+                rx.button(
+                    _t["account.end_other_sessions"],
+                    on_click=AccountState.end_other_sessions,
+                    size="2",
+                    variant="outline",
+                ),
+                rx.cond(
+                    AccountState.sessions_ended,
+                    rx.callout(
+                        _t["account.other_sessions_ended"],
+                        icon="circle_check",
+                        color_scheme="green",
+                        high_contrast=True,
+                        width="100%",
+                    ),
+                ),
+                spacing="2",
+                width="100%",
+            ),
             # Cross-link to the published docs. Safe here and NOT on
             # /reset-password: that page still has the token in the address bar
             # when it loads, and any off-site link would carry it out on the
@@ -1127,7 +1153,13 @@ def _conflict_row(conflict: dict) -> rx.Component:
                 _t["settings.conflict_overwrite"],
                 _t["settings.conflict_rename"],
             ],
-            value=conflict["resolution"],
+            value=rx.match(
+                conflict["resolution"],
+                ("skip", _t["settings.conflict_skip"]),
+                ("overwrite", _t["settings.conflict_overwrite"]),
+                ("rename", _t["settings.conflict_rename"]),
+                conflict["resolution"],
+            ),
             on_change=lambda val: BackupState.set_conflict_resolution(conflict["key"], val),
             size="1",
             custom_attrs={"aria-label": _t["settings.conflict_choice"]},

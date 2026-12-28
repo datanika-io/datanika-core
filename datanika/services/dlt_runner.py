@@ -1421,15 +1421,20 @@ def _csv_raw_text(value) -> str | None:
     return text if text != "" else None
 
 
+def _csv_decimal_layout_fits_arrow(layout: tuple[int, int]) -> bool:
+    """True when a combined integer-and-scale layout fits Arrow decimal128."""
+    int_digits, scale = layout
+    if scale > _CSV_DECIMAL128_MAX_PRECISION:
+        return False
+    return max(int_digits + scale, scale, 1) <= _CSV_DECIMAL128_MAX_PRECISION
+
+
 def _csv_decimal_fits_arrow(text: str) -> bool:
     """True when the token fits Arrow decimal128 precision and scale."""
     parsed = Decimal(text.strip())
     if not parsed.is_finite():
         return False
-    int_digits, scale = _csv_decimal_parts(text)
-    if scale > _CSV_DECIMAL128_MAX_PRECISION:
-        return False
-    return max(int_digits + scale, scale, 1) <= _CSV_DECIMAL128_MAX_PRECISION
+    return _csv_decimal_layout_fits_arrow(_csv_decimal_parts(text))
 
 
 def _csv_token_kind(text: str) -> str:
@@ -1459,9 +1464,16 @@ def _csv_token_kind(text: str) -> str:
 
 def _csv_decimal_parts(text: str) -> tuple[int, int]:
     """Return integer digits and scale of one numeric token."""
-    tup = Decimal(text.strip()).as_tuple()
+    parsed = Decimal(text.strip())
+    tup = parsed.as_tuple()
     if not isinstance(tup.exponent, int):
         return 38, 18
+    if parsed == 0:
+        # ``0`` stores digit 0, and ``0E+20`` stores exponent 20. Neither
+        # value needs those integer places in a decimal128 layout.
+        if tup.exponent < 0:
+            return 0, -tup.exponent
+        return 0, 0
     digits = len(tup.digits)
     if tup.exponent >= 0:
         return digits + tup.exponent, 0
@@ -1763,7 +1775,7 @@ def _csv_scan_types(
             return {}, {}
         columns = _csv_pandas_headers(header)
         kinds: dict[str, set[str]] = {column: set() for column in columns}
-        decimals: dict[str, tuple[int, int]] = {column: (1, 0) for column in columns}
+        decimals: dict[str, tuple[int, int]] = {column: (0, 0) for column in columns}
         for row in reader:
             if not row:
                 continue
@@ -1771,6 +1783,11 @@ def _csv_scan_types(
             for index, column in enumerate(columns):
                 value = row[index + offset] if index + offset < len(row) else None
                 _csv_record_token(kinds, decimals, column, _csv_raw_text(value))
+        for column in columns:
+            if "decimal" in kinds[column] and not _csv_decimal_layout_fits_arrow(decimals[column]):
+                # Each cell fitted decimal128. The widest integer part and the
+                # widest scale can still need more than 38 digits together.
+                kinds[column].add("text")
         return kinds, decimals
     finally:
         csv.field_size_limit(previous_limit)
@@ -1832,6 +1849,14 @@ def _coerce_csv_frame(
     for column in out.columns:
         kinds = None if column_kinds is None else column_kinds.get(str(column), set())
         layout = None if decimal_layouts is None else decimal_layouts.get(str(column))
+        if (
+            kinds is not None
+            and layout is not None
+            and "decimal" in kinds
+            and not _csv_decimal_layout_fits_arrow(layout)
+        ):
+            kinds = set(kinds)
+            kinds.add("text")
         coerced = _coerce_csv_column(out[column].tolist(), kinds, layout)
         if (
             kinds is not None

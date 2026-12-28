@@ -244,10 +244,16 @@ def _became_terminal(prior: RunStatus | None, wrote: bool, status: RunStatus) ->
 
     A pending cancel and the reaper already write ``cancelled`` and notify.
     The worker that later confirms that cancel must not notify again.
+
+    A running cancel writes ``cancelling`` and does not notify. The worker
+    confirmation is the first terminal notice. The status read before settle
+    can still be ``running`` if the cancel commits after that read.
     """
     if wrote:
         return True
-    return prior == RunStatus.CANCELLING and status == RunStatus.CANCELLED
+    if status != RunStatus.CANCELLED:
+        return False
+    return prior in (RunStatus.CANCELLING, RunStatus.RUNNING)
 
 
 class UploadClaim(NamedTuple):
@@ -523,6 +529,7 @@ class ExecutionService:
         *,
         preserve_cancelled_record: bool = False,
         require_pending: bool = False,
+        announce_failure: bool = True,
     ) -> Run | None:
         run = get_org_run(session, org_id, run_id)
         if run is None:
@@ -552,7 +559,9 @@ class ExecutionService:
             )
             session.refresh(run)
             if claimed.rowcount != 1:
-                return run
+                # This call did not write the failure. Callers that announce
+                # later must not treat the returned row as their own write.
+                return None
             wrote = True
             cancelled = False
         else:
@@ -597,18 +606,19 @@ class ExecutionService:
         # `announce`, not `emit`: no subscriber may veto a failure that has
         # already happened, and a broken notifier must not mask the real error
         # (core#456).
-        from datanika.hooks import announce
+        if announce_failure:
+            from datanika.hooks import announce
 
-        announce(
-            "run.failed",
-            session=session,
-            org_id=run.org_id,
-            run_id=run.id,
-            status=RunStatus.FAILED.value,
-            error_message=error_message,
-            target_type=getattr(run.target_type, "value", run.target_type),
-            target_id=run.target_id,
-        )
+            announce(
+                "run.failed",
+                session=session,
+                org_id=run.org_id,
+                run_id=run.id,
+                status=RunStatus.FAILED.value,
+                error_message=error_message,
+                target_type=getattr(run.target_type, "value", run.target_type),
+                target_id=run.target_id,
+            )
         return run
 
     def announce_completion(

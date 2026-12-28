@@ -129,7 +129,7 @@ def _state_as(monkeypatch, role: str) -> BackupState:
     monkeypatch.setattr(auth_state_module.settings, "secret_key", _SECRET)
     session = MagicMock()
     session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
-        id=1, is_active=True, password_changed_at=None
+        id=1, is_active=True, password_changed_at=None, sessions_ended_at=None
     )
     monkeypatch.setattr(
         auth_state_module, "get_sync_session", lambda: contextlib.nullcontext(session)
@@ -212,3 +212,177 @@ class TestExportDenialIsRuntime:
         await state.confirm_restore()
 
         assert captured.get("confirm_foreign_org") is True
+
+
+def _settings_conflict_select_items() -> list[str]:
+    """The strings `_conflict_row` puts in the Settings select, in order."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "datanika" / "ui" / "pages" / "settings.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_conflict_row":
+            for child in ast.walk(node):
+                if (
+                    isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Attribute)
+                    and child.func.attr == "select"
+                    and child.args
+                    and isinstance(child.args[0], ast.List)
+                ):
+                    items = []
+                    for elt in child.args[0].elts:
+                        if isinstance(elt, ast.Subscript) and isinstance(elt.slice, ast.Constant):
+                            items.append(elt.slice.value)
+                    return items
+    raise AssertionError("_conflict_row has no select list")
+
+
+def _settings_conflict_select_value_arms() -> dict[str, str]:
+    """Stored tokens mapped to the translation keys the select shows."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "datanika" / "ui" / "pages" / "settings.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_conflict_row":
+            for child in ast.walk(node):
+                if not (
+                    isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Attribute)
+                    and child.func.attr == "select"
+                ):
+                    continue
+                value = None
+                for keyword in child.keywords:
+                    if keyword.arg == "value":
+                        value = keyword.value
+                if value is None:
+                    raise AssertionError("_conflict_row select has no value")
+                if not (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "match"
+                ):
+                    raise AssertionError(
+                        "conflict select value is not a match from stored token to label"
+                    )
+                arms: dict[str, str] = {}
+                for arg in value.args[1:]:
+                    if not (isinstance(arg, ast.Tuple) and len(arg.elts) == 2):
+                        continue
+                    token, label = arg.elts
+                    if (
+                        isinstance(token, ast.Constant)
+                        and isinstance(label, ast.Subscript)
+                        and isinstance(label.slice, ast.Constant)
+                    ):
+                        arms[token.value] = label.slice.value
+                return arms
+    raise AssertionError("_conflict_row has no select")
+
+
+class TestOverwriteSelectReachesTheImporter:
+    def test_the_settings_select_lists_the_overwrite_label(self):
+        from datanika.i18n import get_translations
+
+        items = _settings_conflict_select_items()
+        assert "settings.conflict_overwrite" in items
+        assert get_translations("en")["settings.conflict_overwrite"] == "Overwrite"
+
+    def test_the_conflict_select_shows_the_label_for_each_stored_token(self):
+        from datanika.i18n import get_translations
+
+        arms = _settings_conflict_select_value_arms()
+        assert arms["skip"] == "settings.conflict_skip"
+        assert arms["overwrite"] == "settings.conflict_overwrite"
+        assert arms["rename"] == "settings.conflict_rename"
+        english = get_translations("en")
+        assert english[arms["overwrite"]] == "Overwrite"
+        russian = get_translations("ru")
+        assert russian[arms["overwrite"]] == "Перезаписать"
+
+    @pytest.mark.asyncio
+    async def test_choosing_overwrite_passes_overwrite_to_the_importer(self, monkeypatch):
+        from datanika.i18n import get_translations
+
+        captured: dict = {}
+
+        def _import(*args, **kwargs):
+            captured["resolutions"] = (
+                args[6] if len(args) > 6 else kwargs.get("conflict_resolutions")
+            )
+            if captured["resolutions"] is None and len(args) > 6:
+                captured["resolutions"] = args[6]
+            # import_backup positional: session, org_id, encryption, conn_svc,
+            # upload_svc, data, resolutions
+            captured["resolutions"] = args[6]
+            return {
+                "connections_imported": 1,
+                "uploads_imported": 0,
+                "skipped": 0,
+                "credentials_required": [],
+            }
+
+        monkeypatch.setattr(BackupService, "import_backup", _import)
+        monkeypatch.setattr(backup_state_module, "EncryptionService", lambda key: object())
+        monkeypatch.setattr(backup_state_module, "ConnectionService", lambda enc: MagicMock())
+        monkeypatch.setattr(backup_state_module, "UploadService", lambda conn: MagicMock())
+        monkeypatch.setattr(
+            backup_state_module, "get_sync_session", lambda: contextlib.nullcontext(MagicMock())
+        )
+        state = _state_as(monkeypatch, "admin")
+        state.restore_data = {"version": 3, "connections": [{"name": "Warehouse"}]}
+        state.restore_conflicts = [
+            {
+                "type": "connection",
+                "name": "Warehouse",
+                "key": "connection:Warehouse",
+                "resolution": "skip",
+            }
+        ]
+        emitted = get_translations("en")["settings.conflict_overwrite"]
+        state.set_conflict_resolution("connection:Warehouse", emitted)
+
+        await state.confirm_restore()
+
+        assert captured["resolutions"][("connection", "Warehouse")] == "overwrite"
+
+    @pytest.mark.asyncio
+    async def test_choosing_the_russian_overwrite_label_also_overwrites(self, monkeypatch):
+        from datanika.i18n import get_translations
+
+        captured: dict = {}
+
+        def _import(*args, **kwargs):
+            captured["resolutions"] = args[6]
+            return {
+                "connections_imported": 1,
+                "uploads_imported": 0,
+                "skipped": 0,
+                "credentials_required": [],
+            }
+
+        monkeypatch.setattr(BackupService, "import_backup", _import)
+        monkeypatch.setattr(backup_state_module, "EncryptionService", lambda key: object())
+        monkeypatch.setattr(backup_state_module, "ConnectionService", lambda enc: MagicMock())
+        monkeypatch.setattr(backup_state_module, "UploadService", lambda conn: MagicMock())
+        monkeypatch.setattr(
+            backup_state_module, "get_sync_session", lambda: contextlib.nullcontext(MagicMock())
+        )
+        state = _state_as(monkeypatch, "admin")
+        state.restore_data = {"version": 3, "connections": [{"name": "Warehouse"}]}
+        state.restore_conflicts = [
+            {
+                "type": "connection",
+                "name": "Warehouse",
+                "key": "connection:Warehouse",
+                "resolution": "skip",
+            }
+        ]
+        emitted = get_translations("ru")["settings.conflict_overwrite"]
+        state.set_conflict_resolution("connection:Warehouse", emitted)
+
+        await state.confirm_restore()
+
+        assert captured["resolutions"][("connection", "Warehouse")] == "overwrite"

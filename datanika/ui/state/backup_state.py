@@ -5,11 +5,35 @@ import json
 import reflex as rx
 
 from datanika.config import settings
+from datanika.i18n import SUPPORTED_LOCALES, get_translations
 from datanika.services.backup_service import BackupService
 from datanika.services.connection_service import ConnectionService
 from datanika.services.encryption import EncryptionService
 from datanika.services.upload_service import UploadService
 from datanika.ui.state.base_state import BaseState, get_sync_session
+
+_CONFLICT_KEYS = {
+    "skip": "settings.conflict_skip",
+    "overwrite": "settings.conflict_overwrite",
+    "rename": "settings.conflict_rename",
+}
+
+
+def canonical_conflict_resolution(value: str) -> str:
+    """Map a Settings select value to ``skip|overwrite|rename``.
+
+    The select lists translated labels. The importer accepts only the three
+    English tokens. A label from any locale, and the token itself, both land
+    on the token.
+    """
+    if value in _CONFLICT_KEYS:
+        return value
+    for locale in SUPPORTED_LOCALES:
+        translations = get_translations(locale)
+        for token, key in _CONFLICT_KEYS.items():
+            if value == translations[key]:
+                return token
+    return value
 
 
 class BackupState(BaseState):
@@ -26,8 +50,10 @@ class BackupState(BaseState):
     restore_pending: bool = False
 
     def set_conflict_resolution(self, key: str, value: str):
+        resolution = canonical_conflict_resolution(value)
         self.restore_conflicts = [
-            {**c, "resolution": value} if c.get("key") == key else c for c in self.restore_conflicts
+            {**c, "resolution": resolution} if c.get("key") == key else c
+            for c in self.restore_conflicts
         ]
 
     def cancel_restore(self):
@@ -117,7 +143,7 @@ class BackupState(BaseState):
         resolutions: dict[tuple[str, str], str] = {}
         for c in self.restore_conflicts:
             typ, name = c["key"].split(":", 1)
-            resolutions[(typ, name)] = c.get("resolution", "skip")
+            resolutions[(typ, name)] = canonical_conflict_resolution(c.get("resolution", "skip"))
         await self._do_import(
             org_id,
             self.restore_data,

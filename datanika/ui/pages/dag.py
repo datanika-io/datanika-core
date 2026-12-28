@@ -1,8 +1,9 @@
-"""DAG page — dependency edge table with add/remove."""
+"""DAG page — saved dependency graph with add/remove."""
 
 import reflex as rx
 
 from datanika.ui.components.layout import page_layout
+from datanika.ui.dag_layout import NODE_HEIGHT, NODE_WIDTH
 from datanika.ui.state.auth_state import AuthState
 from datanika.ui.state.dag_state import DagState
 from datanika.ui.state.i18n_state import I18nState
@@ -354,6 +355,128 @@ def dependency_table() -> rx.Component:
     )
 
 
+def _graph_node(node) -> rx.Component:
+    clip_id = "dag-clip-" + node.key
+    return rx.el.g(
+        rx.el.svg.title(node.label),
+        rx.el.svg.clip_path(
+            rx.el.rect(
+                x=node.x + 8,
+                y=node.y,
+                width=str(NODE_WIDTH - 16),
+                height=str(NODE_HEIGHT),
+            ),
+            id=clip_id,
+        ),
+        rx.el.rect(
+            x=node.x,
+            y=node.y,
+            width=str(NODE_WIDTH),
+            height=str(NODE_HEIGHT),
+            rx="6",
+            fill="var(--color-panel-solid)",
+            stroke="var(--gray-7)",
+        ),
+        rx.el.text(
+            node.display_label,
+            x=node.x + 12,
+            y=node.y + 32,
+            fill="var(--gray-12)",
+            font_size="13",
+            direction="ltr",
+            text_anchor="start",
+            custom_attrs={
+                "data-ltr": "true",
+                "clip-path": "url(#" + clip_id + ")",
+            },
+        ),
+        custom_attrs={
+            "class": "dag-graph-node",
+            "data-node-key": node.key,
+            "data-node-type": node.node_type,
+            "aria-label": node.label,
+        },
+    )
+
+
+def _graph_edge(edge) -> rx.Component:
+    attrs = {
+        "class": "dag-graph-edge",
+        "marker-end": "url(#dag-arrow)",
+        "data-edge-id": edge.id,
+        "data-source": edge.source,
+        "data-target": edge.target,
+    }
+    return rx.cond(
+        edge.path,
+        rx.el.svg.path(
+            d=edge.path,
+            fill="none",
+            stroke="var(--accent-9)",
+            stroke_width="2",
+            custom_attrs=attrs,
+        ),
+        rx.el.line(
+            x1=edge.x1,
+            y1=edge.y1,
+            x2=edge.x2,
+            y2=edge.y2,
+            stroke="var(--accent-9)",
+            stroke_width="2",
+            custom_attrs=attrs,
+        ),
+    )
+
+
+def dependency_graph() -> rx.Component:
+    """Saved uploads, transformations, and pipelines as nodes and directed edges."""
+    return rx.box(
+        rx.vstack(
+            rx.heading(_t["dag.graph_heading"], size="4"),
+            rx.cond(
+                DagState.graph_nodes,
+                rx.el.svg(
+                    rx.el.defs(
+                        rx.el.marker(
+                            rx.el.polygon(
+                                points="0 0, 10 5, 0 10",
+                                fill="var(--accent-9)",
+                            ),
+                            id="dag-arrow",
+                            marker_width="10",
+                            marker_height="10",
+                            ref_x="9",
+                            ref_y="5",
+                            orient="auto",
+                            marker_units="strokeWidth",
+                        ),
+                    ),
+                    rx.foreach(DagState.graph_edges, _graph_edge),
+                    rx.foreach(DagState.graph_nodes, _graph_node),
+                    id="dag-graph",
+                    width=DagState.graph_width,
+                    height=DagState.graph_height,
+                    custom_attrs={
+                        "role": "img",
+                        "aria-label": _t["dag.graph_heading"],
+                        "data-ltr": "true",
+                        "direction": "ltr",
+                    },
+                ),
+                rx.text(_t["dag.graph_empty"], size="2", color="var(--gray-11)"),
+            ),
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+        padding="16px",
+        border="1px solid var(--gray-6)",
+        border_radius="var(--radius-3)",
+        background="var(--color-panel-solid)",
+        overflow_x="auto",
+    )
+
+
 def dag_page() -> rx.Component:
     """The dependency graph, rendered for what the viewer may actually do.
 
@@ -365,6 +488,7 @@ def dag_page() -> rx.Component:
     return page_layout(
         rx.vstack(
             rx.cond(AuthState.can_edit, add_dependency_form(), rx.fragment()),
+            dependency_graph(),
             dependency_table(),
             spacing="6",
             width="100%",

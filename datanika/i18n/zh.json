@@ -384,6 +384,7 @@
   "runs.wait_upstream_failed": "{name} 已失败，因此本次运行未开始。上游运行：{run_id}。",
   "runs.wait_upstream_cancelled": "{name} 已取消，因此本次运行未开始。上游运行：{run_id}。",
   "runs.wait_upstream_not_in_window": "{name} 在其时间窗口内没有成功的运行，因此本次运行未开始。",
+  "runs.queue_message_lost": "本次运行未开始：队列消息在工作进程领取之前已丢失。没有读取或加载任何数据。请重新运行。",
   "dag.add_dependency": "添加依赖",
   "dag.upstream_type": "上游类型",
   "dag.upstream_name": "上游名称",
@@ -393,6 +394,8 @@
   "dag.downstream": "下游",
   "dag.ph_name": "名称",
   "dag.check_timeframe": "检查时间范围",
+  "dag.graph_heading": "依赖关系图",
+  "dag.graph_empty": "没有可绘制的已保存依赖。",
   "models.no_models": "未找到模型。请先运行上传或转换以填充目录。",
   "models.no_models_after_load": "未找到模型，但之前的运行已加载数据行。请打开该运行并查看其日志——它写入的目标架构可能已被删除、重命名，或在连接中配置有误。",
   "models.catalog_unreadable": "“{upload}”已成功运行，但目录无法读取其目标，因此此处未列出其表。无需更改连接，该次运行的日志会显示它加载了什么。",
@@ -837,5 +840,8 @@
   "account.delete_what_stays": "保留：账单记录，保留 7 年，这是税法的要求。已写入你自己账户中数据仓库的任何内容都不受影响——我们绝不会从你的数据仓库中删除数据。",
   "account.delete_backups_note": "备份最多保留 30 天，随后过期。我们不会修改备份。",
   "account.delete_last_owner": "你是 {org} 的唯一所有者。请先转移所有权或删除该组织。",
-  "account.delete_org_too": "{org} 没有其他成员，因此它将随你的账户一并删除。"
+  "account.delete_org_too": "{org} 没有其他成员，因此它将随你的账户一并删除。",
+  "account.end_other_sessions": "退出其他会话",
+  "account.end_other_sessions_help": "这将结束其他已登录的浏览器。此浏览器保持登录。",
+  "account.other_sessions_ended": "其他会话已退出。"
 }

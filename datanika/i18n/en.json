@@ -482,6 +482,7 @@
   "runs.wait_upstream_failed": "{name} failed, so this run did not start. Upstream run: {run_id}.",
   "runs.wait_upstream_cancelled": "{name} was cancelled, so this run did not start. Upstream run: {run_id}.",
   "runs.wait_upstream_not_in_window": "{name} had no successful run in its time window, so this run did not start.",
+  "runs.queue_message_lost": "This run did not start: its queue message was lost before a worker took it. Nothing was read or loaded. Run it again.",
   "dag.add_dependency": "Add Dependency",
   "dag.upstream_type": "Upstream Type",
   "dag.upstream_name": "Upstream Name",
@@ -491,6 +492,8 @@
   "dag.downstream": "Downstream",
   "dag.ph_name": "Name",
   "dag.check_timeframe": "Check Timeframe",
+  "dag.graph_heading": "Dependency graph",
+  "dag.graph_empty": "No saved dependencies to draw.",
   "models.no_models": "No models found. Run an upload or transformation to populate the catalog.",
   "models.no_models_after_load": "No models found, but a previous run loaded rows. Open that run and check its log — the destination schema it wrote to may have been deleted, renamed, or set incorrectly on the connection.",
   "models.catalog_unreadable": "“{upload}” ran successfully, but the catalog could not read its destination, so its tables are not listed here. The connection does not need to change, and the run’s log shows what the run loaded.",
@@ -837,5 +840,8 @@
   "account.delete_what_stays": "Kept: billing records, for 7 years, as tax law requires. Anything already written to a data warehouse in your own account is untouched — we never delete from your warehouse.",
   "account.delete_backups_note": "Backups are kept for up to 30 days, then expire. We do not edit backups.",
   "account.delete_last_owner": "You are the only owner of {org}. Transfer ownership or delete the organization first.",
-  "account.delete_org_too": "{org} has no other members, so it will be deleted with your account."
+  "account.delete_org_too": "{org} has no other members, so it will be deleted with your account.",
+  "account.end_other_sessions": "Sign out other sessions",
+  "account.end_other_sessions_help": "This ends every other signed-in browser. This browser stays signed in.",
+  "account.other_sessions_ended": "Other sessions have been signed out."
 }

@@ -188,6 +188,8 @@ class PasswordResetState(rx.State):
                     self.token_valid = False
                     return
                 session.commit()
+                users = UserService(AuthService(settings.secret_key))
+                users.notify_password_updated(session, user)
         except UserServiceError as exc:
             # Password-rule messages are curated and safe to surface; the token
             # is untouched, so a typo does not cost a trip through the mailbox.

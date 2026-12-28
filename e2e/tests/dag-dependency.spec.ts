@@ -2,6 +2,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { Page } from "@playwright/test";
+
 import { expect, signUp, test } from "../fixtures/auth";
 import { gotoReady } from "../fixtures/auth";
 import {
@@ -32,6 +34,10 @@ import { clickAndAwaitReflexEvent } from "../fixtures/reflex-wire";
  *
  * Labels come from en.json. The option values (`upload`, `transformation`,
  * `minutes`) are the values dag.py puts on the controls.
+ *
+ * `/dag` type and timeframe-unit controls are Radix `rx.select` widgets. The
+ * trigger is a `role=combobox` button, not a native `<select>`, so
+ * `selectOption` cannot drive them. Open the trigger and click the option.
  */
 
 const en = JSON.parse(
@@ -63,6 +69,16 @@ test.use({ trace: "on", screenshot: "on", video: "retain-on-failure" });
 
 function datasetNameForUpload(uploadName: string): string {
   return uploadName.trim().replace(/\s+/g, "_").toLowerCase();
+}
+
+/** Drive a Radix Select: combobox button, then the option in the listbox. */
+async function chooseRadixOption(page: Page, comboboxName: string, option: string): Promise<void> {
+  const combo = page.getByRole("combobox", { name: comboboxName });
+  await combo.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await listbox.getByRole("option", { name: option, exact: true }).click();
+  await expect(combo).toContainText(option);
 }
 
 test.describe(
@@ -115,8 +131,8 @@ test.describe(
         await gotoReady(page, "/dag");
         await expect(page.getByRole("heading", { name: ADD_DEPENDENCY })).toBeVisible();
 
-        await page.getByRole("combobox", { name: UPSTREAM_TYPE }).selectOption("upload");
-        await page.getByRole("combobox", { name: DOWNSTREAM_TYPE }).selectOption("transformation");
+        await chooseRadixOption(page, UPSTREAM_TYPE, "upload");
+        await chooseRadixOption(page, DOWNSTREAM_TYPE, "transformation");
 
         await page.getByLabel(UPSTREAM_NAME).click();
         await clickAndAwaitReflexEvent(
@@ -140,9 +156,9 @@ test.describe(
         );
         await expect(page.getByLabel(DOWNSTREAM_NAME)).toHaveValue(modelName);
 
-        await expect(page.getByText(CHECK_TIMEFRAME, { exact: true })).toBeVisible();
+        await expect(page.getByRole("combobox", { name: CHECK_TIMEFRAME })).toBeVisible();
         await page.getByRole("spinbutton").fill(TIMEFRAME_MINUTES);
-        await page.getByRole("combobox", { name: CHECK_TIMEFRAME }).selectOption("minutes");
+        await chooseRadixOption(page, CHECK_TIMEFRAME, "minutes");
 
         await clickAndAwaitReflexEvent(page, page.getByRole("button", { name: ADD, exact: true }), {
           handlerMatch: "add_dependency",

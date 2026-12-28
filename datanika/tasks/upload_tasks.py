@@ -41,6 +41,10 @@ from datanika.services.incremental_identity import (
 )
 from datanika.services.naming import to_snake_case
 from datanika.services.upload_service import to_dataset_name
+from datanika.services.write_disposition import (
+    FULL_FETCH_WRITE_DISPOSITION,
+    is_serialized_form_default,
+)
 from datanika.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -203,6 +207,19 @@ def drop_replaced_file_columns(
     finally:
         engine.dispose()
     return dropped
+
+
+def csv_upload_replaces_table(dlt_config: dict) -> bool:
+    """Whether this CSV load replaces the destination table.
+
+    File sources hide Write Disposition. The loader uses replace unless raw
+    JSON or the API stored an explicit append or merge (core#1336). Dropping
+    columns the new file omitted is only correct after a replace (core#1817).
+    """
+    if is_serialized_form_default(dlt_config):
+        return True
+    stored = dlt_config.get("write_disposition")
+    return stored in (None, "", FULL_FETCH_WRITE_DISPOSITION)
 
 
 def file_glob_for_uploaded_file(
@@ -624,6 +641,7 @@ def run_upload(
                     and extracted_dir
                     and src_conn.connection_type.value == "csv"
                     and dlt_config.get("table_name")
+                    and csv_upload_replaces_table(dlt_config)
                 ):
                     incoming = _csv_header_columns(
                         extracted_dir,

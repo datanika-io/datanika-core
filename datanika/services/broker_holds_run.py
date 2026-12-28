@@ -7,6 +7,12 @@ deliveries use the same two places: Redis has no separate delayed queue, and
 the worker holds an ETA message unacked until it runs.
 
 A read that cannot finish is not an empty broker.
+
+Queue lists and the unacked hash are not one snapshot. A restore moves a
+message from unacked onto a queue; a delivery moves it the other way. Reading
+queues and then unacked can miss a restore. Reading unacked and then queues
+can miss a delivery. The reader therefore takes unacked, then the queues, then
+unacked again, and unions the run ids.
 """
 
 from __future__ import annotations
@@ -124,6 +130,28 @@ def _default_client() -> Any:
     return Redis.from_url(settings.redis_url)
 
 
+def _collect_queue_run_ids(redis_client: Any, held: set[int]) -> None:
+    for raw_key in redis_client.scan_iter(match=f"{_QUEUE}*"):
+        key = _as_key(raw_key)
+        if not _is_queue_key(key):
+            continue
+        kind = redis_client.type(raw_key)
+        kind_name = kind.decode("utf-8") if isinstance(kind, bytes) else str(kind)
+        if kind_name != "list":
+            continue
+        for item in redis_client.lrange(raw_key, 0, -1):
+            run_id = _run_id_from_queue_item(item)
+            if run_id is not None:
+                held.add(run_id)
+
+
+def _collect_unacked_run_ids(redis_client: Any, held: set[int]) -> None:
+    for item in redis_client.hvals(_UNACKED):
+        run_id = _run_id_from_unacked_item(item)
+        if run_id is not None:
+            held.add(run_id)
+
+
 def run_ids_held_by_broker(client: Any | None = None) -> set[int]:
     """Return every run id whose message the broker still holds.
 
@@ -135,22 +163,11 @@ def run_ids_held_by_broker(client: Any | None = None) -> set[int]:
     held: set[int] = set()
     try:
         redis_client.ping()
-        for raw_key in redis_client.scan_iter(match=f"{_QUEUE}*"):
-            key = _as_key(raw_key)
-            if not _is_queue_key(key):
-                continue
-            kind = redis_client.type(raw_key)
-            kind_name = kind.decode("utf-8") if isinstance(kind, bytes) else str(kind)
-            if kind_name != "list":
-                continue
-            for item in redis_client.lrange(raw_key, 0, -1):
-                run_id = _run_id_from_queue_item(item)
-                if run_id is not None:
-                    held.add(run_id)
-        for item in redis_client.hvals(_UNACKED):
-            run_id = _run_id_from_unacked_item(item)
-            if run_id is not None:
-                held.add(run_id)
+        # Unacked, queues, unacked: a restore after the first unacked read is
+        # on a queue; a delivery after the queue read is in the second unacked.
+        _collect_unacked_run_ids(redis_client, held)
+        _collect_queue_run_ids(redis_client, held)
+        _collect_unacked_run_ids(redis_client, held)
     except BrokerUnreadableError:
         raise
     except Exception as exc:

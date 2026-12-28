@@ -2,23 +2,44 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
 from kombu.utils.json import dumps
 
 
-def _envelope(run_id: int, task: str = "datanika.run_upload") -> str:
-    body = json.dumps(
+def _call_body(run_id: int) -> str:
+    return json.dumps(
         [[], {"run_id": run_id, "org_id": 3, "scheduled": False}, {"callbacks": None}],
         separators=(",", ":"),
     )
+
+
+def _envelope(run_id: int, task: str = "datanika.run_upload") -> str:
     return dumps(
         {
-            "body": body,
+            "body": _call_body(run_id),
             "content-encoding": "utf-8",
             "content-type": "application/json",
             "headers": {"task": task, "id": f"id-{run_id}"},
             "properties": {"correlation_id": f"id-{run_id}"},
+        }
+    )
+
+
+def _redis_envelope(run_id: int, task: str = "datanika.run_upload") -> str:
+    """Protocol-2 envelope as kombu Redis stores it: body is base64."""
+    encoded = base64.b64encode(_call_body(run_id).encode("utf-8")).decode("ascii")
+    return dumps(
+        {
+            "body": encoded,
+            "content-encoding": "utf-8",
+            "content-type": "application/json",
+            "headers": {"task": task, "id": f"id-{run_id}"},
+            "properties": {
+                "correlation_id": f"id-{run_id}",
+                "body_encoding": "base64",
+            },
         }
     )
 
@@ -65,6 +86,23 @@ def test_a_queued_run_message_is_held():
     client = _Redis()
     client.lists["celery"] = [_envelope(11)]
     assert 11 in run_ids_held_by_broker(client)
+
+
+def test_a_redis_base64_queued_run_message_is_held():
+    """kombu Redis encodes the JSON body as base64. The reader must still see the run."""
+    from datanika.services.broker_holds_run import run_ids_held_by_broker
+
+    client = _Redis()
+    client.lists["celery"] = [_redis_envelope(21)]
+    assert 21 in run_ids_held_by_broker(client)
+
+
+def test_a_redis_base64_unacked_run_message_is_held():
+    from datanika.services.broker_holds_run import run_ids_held_by_broker
+
+    client = _Redis()
+    client.hashes["unacked"] = {"tag": dumps([_redis_envelope(22), "", "celery"])}
+    assert 22 in run_ids_held_by_broker(client)
 
 
 def test_an_unacked_run_message_is_held():

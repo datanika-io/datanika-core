@@ -1464,9 +1464,16 @@ def _csv_token_kind(text: str) -> str:
 
 def _csv_decimal_parts(text: str) -> tuple[int, int]:
     """Return integer digits and scale of one numeric token."""
-    tup = Decimal(text.strip()).as_tuple()
+    parsed = Decimal(text.strip())
+    tup = parsed.as_tuple()
     if not isinstance(tup.exponent, int):
         return 38, 18
+    if parsed == 0:
+        # ``0`` stores digit 0, and ``0E+20`` stores exponent 20. Neither
+        # value needs those integer places in a decimal128 layout.
+        if tup.exponent < 0:
+            return 0, -tup.exponent
+        return 0, 0
     digits = len(tup.digits)
     if tup.exponent >= 0:
         return digits + tup.exponent, 0

@@ -10,17 +10,36 @@ COL_GAP = 88
 ROW_GAP = 20
 PAD = 16
 MAX_LABEL_CHARS = 24
+MAX_LABEL_UNITS = 24
+ROUTE_LANE = 18
 
 
 def _node_key(node_type: str, node_id: int) -> str:
     return f"{node_type}:{node_id}"
 
 
+def _char_units(char: str) -> int:
+    return 2 if ord(char) > 127 else 1
+
+
+def _label_units(label: str) -> int:
+    return sum(_char_units(char) for char in label)
+
+
 def fit_node_label(label: str) -> str:
     """Return a label that stays inside the node box."""
-    if len(label) <= MAX_LABEL_CHARS:
+    if len(label) <= MAX_LABEL_CHARS and _label_units(label) <= MAX_LABEL_UNITS:
         return label
-    return label[: MAX_LABEL_CHARS - 1] + "…"
+    budget = MAX_LABEL_UNITS - _char_units("…")
+    fitted: list[str] = []
+    used = 0
+    for char in label:
+        width = _char_units(char)
+        if used + width > budget or len(fitted) + 1 >= MAX_LABEL_CHARS:
+            break
+        fitted.append(char)
+        used += width
+    return "".join(fitted) + "…"
 
 
 def _strongly_connected(nodes: list[str], outgoing: dict[str, set[str]]) -> list[list[str]]:
@@ -103,6 +122,51 @@ def _column_by_key(labels: dict[str, str], outgoing: dict[str, set[str]]) -> dic
     return columns
 
 
+def _edge_geometry(
+    source_xy: tuple[int, int],
+    target_xy: tuple[int, int],
+    source_col: int,
+    target_col: int,
+    lane_y: int,
+) -> dict:
+    sx, sy = source_xy
+    tx, ty = target_xy
+    source_mid = sy + NODE_HEIGHT // 2
+    target_mid = ty + NODE_HEIGHT // 2
+    skip = abs(target_col - source_col) > 1
+    forward = target_col > source_col
+    if forward:
+        x1 = sx + NODE_WIDTH
+        x2 = tx
+    else:
+        x1 = sx
+        x2 = tx + NODE_WIDTH
+    points = ""
+    if skip:
+        outbound = x1 + (COL_GAP // 2 if forward else -(COL_GAP // 2))
+        inbound = x2 - (COL_GAP // 2 if forward else -(COL_GAP // 2))
+        points = (
+            f"{x1},{source_mid} {outbound},{source_mid} {outbound},{lane_y} "
+            f"{inbound},{lane_y} {inbound},{target_mid} {x2},{target_mid}"
+        )
+    path = ""
+    if points:
+        first, *rest = points.split()
+        path = (
+            "M "
+            + first.replace(",", " ")
+            + "".join(" L " + pair.replace(",", " ") for pair in rest)
+        )
+    return {
+        "x1": x1,
+        "y1": source_mid,
+        "x2": x2,
+        "y2": target_mid,
+        "points": points,
+        "path": path,
+    }
+
+
 def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     """Return positioned nodes and directed edges for the saved graph.
 
@@ -156,24 +220,31 @@ def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
                 }
             )
 
+    node_bottom = PAD + max_rows * NODE_HEIGHT + max(max_rows - 1, 0) * ROW_GAP
+    lane_y = node_bottom + ROUTE_LANE
     edges: list[dict] = []
+    routed = False
     for edge_id, source, target in edge_rows:
-        sx, sy = positions[source]
-        tx, ty = positions[target]
+        geometry = _edge_geometry(
+            positions[source],
+            positions[target],
+            column_of[source],
+            column_of[target],
+            lane_y,
+        )
+        if geometry["points"]:
+            routed = True
         edges.append(
             {
                 "id": edge_id,
                 "source": source,
                 "target": target,
-                "x1": sx + NODE_WIDTH,
-                "y1": sy + NODE_HEIGHT // 2,
-                "x2": tx,
-                "y2": ty + NODE_HEIGHT // 2,
+                **geometry,
             }
         )
 
     width = PAD * 2 + (max_col + 1) * NODE_WIDTH + max_col * COL_GAP
-    height = PAD * 2 + max_rows * NODE_HEIGHT + max(max_rows - 1, 0) * ROW_GAP
+    height = node_bottom + PAD + (ROUTE_LANE + PAD if routed else 0)
     for node in nodes:
         node["canvas_width"] = width
         node["canvas_height"] = height

@@ -244,10 +244,16 @@ def _became_terminal(prior: RunStatus | None, wrote: bool, status: RunStatus) ->
 
     A pending cancel and the reaper already write ``cancelled`` and notify.
     The worker that later confirms that cancel must not notify again.
+
+    A running cancel writes ``cancelling`` and does not notify. The worker
+    confirmation is the first terminal notice. The status read before settle
+    can still be ``running`` if the cancel commits after that read.
     """
     if wrote:
         return True
-    return prior == RunStatus.CANCELLING and status == RunStatus.CANCELLED
+    if status != RunStatus.CANCELLED:
+        return False
+    return prior in (RunStatus.CANCELLING, RunStatus.RUNNING)
 
 
 class UploadClaim(NamedTuple):

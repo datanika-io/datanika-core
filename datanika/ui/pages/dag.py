@@ -378,9 +378,9 @@ def _graph_node(node) -> rx.Component:
             stroke="var(--gray-7)",
         ),
         rx.el.text(
-            node.display_label,
+            node.display_line1,
             x=node.x + 12,
-            y=node.y + 32,
+            y=rx.cond(node.display_line2, node.y + 22, node.y + 32),
             fill="var(--gray-12)",
             font_size="13",
             direction="ltr",
@@ -389,6 +389,23 @@ def _graph_node(node) -> rx.Component:
                 "data-ltr": "true",
                 "clip-path": "url(#" + clip_id + ")",
             },
+        ),
+        rx.cond(
+            node.display_line2,
+            rx.el.text(
+                node.display_line2,
+                x=node.x + 12,
+                y=node.y + 38,
+                fill="var(--gray-12)",
+                font_size="13",
+                direction="ltr",
+                text_anchor="start",
+                custom_attrs={
+                    "data-ltr": "true",
+                    "clip-path": "url(#" + clip_id + ")",
+                },
+            ),
+            rx.fragment(),
         ),
         custom_attrs={
             "class": "dag-graph-node",

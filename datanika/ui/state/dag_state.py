@@ -31,6 +31,8 @@ class GraphNodeItem(BaseModel):
     key: str = ""
     label: str = ""
     display_label: str = ""
+    display_line1: str = ""
+    display_line2: str = ""
     node_type: str = ""
     x: int = 0
     y: int = 0

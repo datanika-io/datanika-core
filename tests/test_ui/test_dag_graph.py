@@ -128,6 +128,38 @@ def test_layout_keeps_a_cycle_and_its_downstream_node_in_later_columns():
     )
 
 
+def test_dim_customers_node_name_is_fully_readable():
+    """QA saw `transformation: dim_customers` clipped to `transformation: dim_cu...`."""
+    from datanika.ui.dag_layout import fit_node_label, layout_dependency_graph
+
+    name = "transformation: dim_customers"
+    fitted = fit_node_label(name)
+    visible = fitted.replace("\n", " ")
+    assert visible == name
+    assert "…" not in fitted
+    assert fitted != "transformation: dim_cu..."
+    nodes, _edges = layout_dependency_graph(
+        [
+            {
+                "id": 1,
+                "upstream_type": "upload",
+                "upstream_id": 10,
+                "upstream_name": "upload: orders",
+                "downstream_type": "transformation",
+                "downstream_id": 20,
+                "downstream_name": name,
+            }
+        ]
+    )
+    node = next(n for n in nodes if n["key"] == "transformation:20")
+    drawn = node["display_label"].replace("\n", " ")
+    assert drawn == name
+    assert "…" not in node["display_label"]
+    page = inspect.getsource(dag_page_module._graph_node)
+    assert "display_line1" in page
+    assert "display_line2" in page
+
+
 def test_layout_fits_a_long_prefixed_label_inside_the_node():
     from datanika.ui.dag_layout import NODE_WIDTH, layout_dependency_graph
 
@@ -149,10 +181,12 @@ def test_layout_fits_a_long_prefixed_label_inside_the_node():
     assert node["label"] == long_name
     assert node["display_label"] != long_name
     assert node["display_label"].endswith("…")
-    assert len(node["display_label"]) < len(long_name)
-    # 13px labels average under 8px per character; the fitted text must stay
+    visible = node["display_label"].replace("\n", "")
+    assert len(visible) < len(long_name)
+    # 13px labels average under 8px per character; each fitted line must stay
     # inside the box after the 12px inset on each side.
-    assert len(node["display_label"]) * 8 <= NODE_WIDTH - 24
+    longest = max(len(line) for line in node["display_label"].split("\n"))
+    assert longest * 8 <= NODE_WIDTH - 24
 
 
 def test_graph_labels_stay_ltr_inside_the_node():
@@ -160,7 +194,7 @@ def test_graph_labels_stay_ltr_inside_the_node():
     graph = inspect.getsource(dag_page_module.dependency_graph)
     node = inspect.getsource(dag_page_module._graph_node)
     assert "data-ltr" in graph
-    assert "display_label" in node
+    assert "display_line1" in node
     assert 'direction="ltr"' in node or "direction: ltr" in module
 
 

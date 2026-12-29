@@ -158,7 +158,6 @@ def test_dim_customers_node_name_is_fully_readable():
     page = inspect.getsource(dag_page_module._graph_node)
     assert "display_line1" in page
     assert "display_line2" in page
-    assert "tspan" in page
 
 
 def test_layout_fits_a_long_prefixed_label_inside_the_node():

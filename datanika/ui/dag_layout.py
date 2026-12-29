@@ -26,20 +26,46 @@ def _label_units(label: str) -> int:
     return sum(_char_units(char) for char in label)
 
 
-def fit_node_label(label: str) -> str:
-    """Return a label that stays inside the node box."""
-    if len(label) <= MAX_LABEL_CHARS and _label_units(label) <= MAX_LABEL_UNITS:
-        return label
-    budget = MAX_LABEL_UNITS - _char_units("…")
+def _take_prefix(label: str, max_chars: int, max_units: int) -> str:
     fitted: list[str] = []
     used = 0
     for char in label:
         width = _char_units(char)
-        if used + width > budget or len(fitted) + 1 >= MAX_LABEL_CHARS:
+        if used + width > max_units or len(fitted) + 1 > max_chars:
             break
         fitted.append(char)
         used += width
-    return "".join(fitted) + "…"
+    return "".join(fitted)
+
+
+def _line_fits(label: str) -> bool:
+    return len(label) <= MAX_LABEL_CHARS and _label_units(label) <= MAX_LABEL_UNITS
+
+
+def wrap_node_label(label: str) -> list[str]:
+    """Return one or two lines that stay inside the node box."""
+    if _line_fits(label):
+        return [label]
+    prefix = _take_prefix(label, MAX_LABEL_CHARS, MAX_LABEL_UNITS)
+    break_at = max(prefix.rfind(" "), prefix.rfind(":"))
+    if break_at >= 0:
+        line1 = label[: break_at + 1].rstrip()
+        rest = label[break_at + 1 :].lstrip()
+    else:
+        line1 = prefix
+        rest = label[len(prefix) :]
+    if not rest:
+        return [line1]
+    if _line_fits(rest):
+        return [line1, rest]
+    budget = MAX_LABEL_UNITS - _char_units("…")
+    second = _take_prefix(rest, MAX_LABEL_CHARS - 1, budget) + "…"
+    return [line1, second]
+
+
+def fit_node_label(label: str) -> str:
+    """Return a label that stays inside the node box, wrapping onto two lines."""
+    return "\n".join(wrap_node_label(label))
 
 
 def _strongly_connected(nodes: list[str], outgoing: dict[str, set[str]]) -> list[list[str]]:
@@ -209,11 +235,14 @@ def layout_dependency_graph(rows: list[dict]) -> tuple[list[dict], list[dict]]:
             x = PAD + col * (NODE_WIDTH + COL_GAP)
             y = PAD + row_index * (NODE_HEIGHT + ROW_GAP)
             positions[key] = (x, y)
+            lines = wrap_node_label(labels[key])
             nodes.append(
                 {
                     "key": key,
                     "label": labels[key],
-                    "display_label": fit_node_label(labels[key]),
+                    "display_label": "\n".join(lines),
+                    "display_line1": lines[0],
+                    "display_line2": lines[1] if len(lines) > 1 else "",
                     "node_type": types[key],
                     "x": x,
                     "y": y,

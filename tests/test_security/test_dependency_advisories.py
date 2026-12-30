@@ -110,7 +110,12 @@ SECURITY_FLOORS: dict[str, tuple[str, str]] = {
         "CVE-2026-102266, CVE-2026-102267, CVE-2026-102271, CVE-2026-102272, "
         "CVE-2026-102273 and GHSA-pxh4-856f-4h89. 2.13.0 fixed only CVE-2026-48526.",
     ),
-    "pyarrow": ("23.0.1", "CVE-2026-25087 use-after-free reading an IPC file with pre-buffering"),
+    "pyarrow": (
+        "26.0.1",
+        "CVE-2026-25087 use-after-free reading an IPC file with pre-buffering, fixed in "
+        "23.0.1. CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 is fixed in 26.0.1. The floor is "
+        "the higher of those two fix versions. Tracked on the private tracker.",
+    ),
     "python-engineio": (
         "4.13.2",
         "CVE-2026-48802 unbound thread allocation and CVE-2026-48809 unenforced max payload "

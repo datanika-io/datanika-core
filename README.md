@@ -81,7 +81,7 @@ public API contract.
 deployed to our hosted app and moves several times a day.
 
 ```bash
-git checkout v0.3.1            # source
+git checkout v0.4.0            # source
 docker compose up -d --build   # build the image from that source
 ```
 
@@ -89,7 +89,7 @@ The public core-only image is `ghcr.io/datanika-io/datanika`. Pin the immutable
 tag below. Do not pin `dev` or `latest`.
 
 ```bash
-docker pull ghcr.io/datanika-io/datanika:dev-bb151ad
+docker pull ghcr.io/datanika-io/datanika:v0.4.0
 cp .env.example .env
 # Edit .env with your settings
 docker compose -f docker-compose.core.yml up -d

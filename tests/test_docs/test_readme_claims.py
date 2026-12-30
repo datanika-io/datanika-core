@@ -287,9 +287,9 @@ def test_quick_start_checkout_is_named_datanika(readme: str) -> None:
     assert "\ncd datanika\n" in block
 
 
-# Newest app tag on 2026-12-04. ``mcp-v*`` tags are the PyPI package, not this
+# Newest app tag on 2026-12-30. ``mcp-v*`` tags are the PyPI package, not this
 # checkout. The advisory sentence below is allowed to keep citing ``v0.1.0``.
-_WORKED_PIN = "v0.3.1"
+_WORKED_PIN = "v0.4.0"
 
 
 def test_worked_pin_is_an_app_tag_not_the_first_release(readme: str) -> None:
@@ -316,7 +316,7 @@ def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> N
     """
     assert "ghcr.io/datanika-io/datanika-core" in readme
     assert "**private**" in readme
-    assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in readme
+    assert "ghcr.io/datanika-io/datanika:v0.4.0" in readme
     assert "docker compose up -d --build" in readme
     assert "Publishing this under a public GHCR package is tracked" not in readme
 
@@ -462,7 +462,7 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     """The public package may be pulled. The private package may not.
 
     An instruction to pull `datanika-core` would send a reader at a denied
-    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-bb151ad`.
+    registry. The public pin is `ghcr.io/datanika-io/datanika:v0.4.0`.
     """
     pull_lines = [
         line
@@ -473,4 +473,4 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     for line in pull_lines:
         assert "ghcr.io/datanika-io/datanika-core" not in line
         if "ghcr.io/datanika-io/datanika" in line:
-            assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in line
+            assert "ghcr.io/datanika-io/datanika:v0.4.0" in line

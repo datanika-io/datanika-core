@@ -581,6 +581,7 @@ class AuthState(rx.State):
         email = form_data.get("email", "")
         password = form_data.get("password", "")
         full_name = form_data.get("full_name", "")
+        hear_about = form_data.get("hear_about", "")
 
         # core#639 D5. **Before the existence lookup, and the order is
         # load-bearing.** `register_user` answers "does this address have an
@@ -615,7 +616,7 @@ class AuthState(rx.State):
             self.invite_notice = ""
 
             with get_sync_session() as session:
-                user = svc.register_user(session, email, password, full_name)
+                user = svc.register_user(session, email, password, full_name, hear_about=hear_about)
 
                 # 🚨 **The invitation is tried FIRST and the personal org is the
                 # fallback** (core#981, SPEC_SIGNUP_SOCIAL_AUTH §2 constraint 2).

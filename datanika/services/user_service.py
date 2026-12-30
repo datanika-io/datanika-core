@@ -31,6 +31,22 @@ class UserServiceError(UserFacingError):
     pass
 
 
+HEAR_ABOUT_VALUES = frozenset({"search", "colleague", "social", "blog", "ai_assistant", "other"})
+
+
+def normalize_hear_about(value: str | None) -> str | None:
+    """Return a stored slug, or None when the field was skipped or unknown.
+
+    Unknown values become None so a tampered form cannot block signup.
+    """
+    if value is None:
+        return None
+    slug = str(value).strip()
+    if slug in HEAR_ABOUT_VALUES:
+        return slug
+    return None
+
+
 class UserService:
     def __init__(self, auth_service: AuthService):
         self._auth = auth_service
@@ -65,7 +81,14 @@ class UserService:
 
     # -- User registration & auth --
 
-    def register_user(self, session: Session, email: str, password: str, full_name: str) -> User:
+    def register_user(
+        self,
+        session: Session,
+        email: str,
+        password: str,
+        full_name: str,
+        hear_about: str | None = None,
+    ) -> User:
         if not email or not email.strip():
             raise UserServiceError("Email is required")
         if not password:
@@ -84,6 +107,7 @@ class UserService:
             # from now on. ``find_or_create_oauth_user`` deliberately leaves the
             # column NULL, which is what makes it a reliable discriminator.
             password_changed_at=datetime.now(UTC),
+            hear_about=normalize_hear_about(hear_about),
         )
         session.add(user)
         session.flush()

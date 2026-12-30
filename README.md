@@ -56,6 +56,8 @@ docker compose up -d --build
 
 App available at http://localhost:3000
 
+Agents: follow [AGENTS.md](AGENTS.md) for Compose self-host, the first pipeline, the first dbt model, and a schedule.
+
 ### Development
 
 ```bash
@@ -228,6 +230,8 @@ policy, supported versions, and reporting instructions.
 ## Contributing
 
 We welcome contributors and design partners. Open an issue or contact info@datanika.io.
+
+Agents and automated helpers should start from [AGENTS.md](AGENTS.md).
 
 ---
 

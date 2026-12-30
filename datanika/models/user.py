@@ -60,6 +60,9 @@ class User(Base, TimestampMixin):
     onboarding_checklist_dismissed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Optional signup attribution for funnel analysis (core#1837). NULL means
+    # the person skipped the field. Stored as a closed-set slug, never free text.
+    hear_about: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     memberships: Mapped[list["Membership"]] = relationship(back_populates="user")
 

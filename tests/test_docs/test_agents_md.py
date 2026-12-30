@@ -34,5 +34,5 @@ def test_agents_md_does_not_type_a_connector_count():
 
 def test_readme_keeps_the_infra_pull_pin():
     text = README.read_text(encoding="utf-8")
-    assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in text
+    assert "ghcr.io/datanika-io/datanika:v0.4.0" in text
     assert "docker compose -f docker-compose.core.yml up -d" in text

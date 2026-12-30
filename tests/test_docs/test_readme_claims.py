@@ -280,16 +280,16 @@ def test_quick_start_checkout_is_named_datanika(readme: str) -> None:
     directory that is not there. The Quick Start clones into ``datanika``.
     """
     start = readme.index("## Quick Start")
-    end = readme.index("## Releases")
+    end = readme.index("## Features")
     block = readme[start:end]
     assert "git clone https://github.com/datanika-io/datanika-core.git datanika" in block
     assert "cd datanika-core" not in block
     assert "\ncd datanika\n" in block
 
 
-# Newest app tag on 2026-12-04. ``mcp-v*`` tags are the PyPI package, not this
+# Newest app tag on 2026-12-30. ``mcp-v*`` tags are the PyPI package, not this
 # checkout. The advisory sentence below is allowed to keep citing ``v0.1.0``.
-_WORKED_PIN = "v0.3.1"
+_WORKED_PIN = "v0.4.0"
 
 
 def test_worked_pin_is_an_app_tag_not_the_first_release(readme: str) -> None:
@@ -316,7 +316,7 @@ def test_private_image_warning_is_not_an_open_publication_task(readme: str) -> N
     """
     assert "ghcr.io/datanika-io/datanika-core" in readme
     assert "**private**" in readme
-    assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in readme
+    assert "ghcr.io/datanika-io/datanika:v0.4.0" in readme
     assert "docker compose up -d --build" in readme
     assert "Publishing this under a public GHCR package is tracked" not in readme
 
@@ -406,13 +406,17 @@ def _section(readme: str, heading: str, nxt: str) -> str:
 def test_quick_start_shows_a_running_product_visual(readme: str) -> None:
     """A new reader sees the running product next to the first commands.
 
-    The invariant is one local image with non-empty alt text in the Quick Start
-    section, and that the file exists. Pinning today's filename would fail a
-    later replacement that still shows the product.
+    The invariant is one local image with non-empty alt text on the first
+    screen, before Features, and that the file exists. Pinning today's
+    filename would fail a later replacement that still shows the product.
     """
-    block = _section(readme, "## Quick Start", "## Releases")
-    images = _MD_IMAGE.findall(block)
-    assert images, "Quick Start has no product visual"
+    block = readme[: readme.index("## Features")]
+    images = [
+        (alt, src)
+        for alt, src in _MD_IMAGE.findall(block)
+        if not src.startswith(("http://", "https://"))
+    ]
+    assert images, "the first screen has no product visual"
     alt, src = images[0]
     assert alt.strip(), "product visual has empty alt text"
     assert not src.startswith(("http://", "https://")), (
@@ -429,7 +433,7 @@ def test_quick_start_tells_a_new_reader_how_to_reach_the_ui(readme: str) -> None
     The clone directory name is already guarded. This pins the rest a new
     reader needs: Docker, the env file, a start command, and the local URL.
     """
-    block = _section(readme, "## Quick Start", "## Releases")
+    block = _section(readme, "## Quick Start", "## Features")
     assert "Docker" in block
     assert "cp .env.example .env" in block
     assert "docker compose up" in block
@@ -458,7 +462,7 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     """The public package may be pulled. The private package may not.
 
     An instruction to pull `datanika-core` would send a reader at a denied
-    registry. The public pin is `ghcr.io/datanika-io/datanika:dev-bb151ad`.
+    registry. The public pin is `ghcr.io/datanika-io/datanika:v0.4.0`.
     """
     pull_lines = [
         line
@@ -469,4 +473,4 @@ def test_readme_does_not_tell_the_reader_to_pull_the_private_package(
     for line in pull_lines:
         assert "ghcr.io/datanika-io/datanika-core" not in line
         if "ghcr.io/datanika-io/datanika" in line:
-            assert "ghcr.io/datanika-io/datanika:dev-bb151ad" in line
+            assert "ghcr.io/datanika-io/datanika:v0.4.0" in line

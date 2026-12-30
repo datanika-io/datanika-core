@@ -12,6 +12,46 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 > Think Airbyte + dbt Cloud + Airflow — in one tool, self-hostable with Docker Compose.
 
+![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
+
+The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
+
+---
+
+## Quick Start
+
+You need Docker Engine 24+ with Compose v2. This path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name. A pinned pull of the public core-only image is under [Releases & versioning](#releases--versioning).
+
+### Docker (recommended)
+
+1. Clone the repository into `datanika`.
+2. Copy `.env.example` to `.env` and edit the settings. At minimum set `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SECRET_KEY`, and keep the matching values inside `DATABASE_URL` and `REDIS_URL`.
+3. Start the stack. Compose builds the image from this checkout.
+4. Open http://localhost:3000 and create an account. The CSV → DuckDB template is the first pipeline that needs no warehouse credentials.
+
+```bash
+git clone https://github.com/datanika-io/datanika-core.git datanika
+cd datanika
+cp .env.example .env
+# Edit .env with your settings
+docker compose up -d --build
+```
+
+App available at http://localhost:3000
+
+If this saved you a glue repo, a star on this repository helps the next person find it.
+
+Agents: follow [AGENTS.md](AGENTS.md) for Compose self-host, the first pipeline, the first dbt model, and a schedule.
+
+### Development
+
+```bash
+uv venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
+docker compose up -d postgres redis  # infrastructure only
+uv run reflex run                     # starts on :3000 + :8000
+```
+
 ---
 
 ## Features
@@ -31,44 +71,6 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 ---
 
-## Quick Start
-
-You need Docker Engine 24+ with Compose v2. This path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name. A pinned pull of the public core-only image is under [Releases & versioning](#releases--versioning).
-
-![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
-
-The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
-
-### Docker (recommended)
-
-1. Clone the repository into `datanika`.
-2. Copy `.env.example` to `.env` and edit the settings. At minimum set `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SECRET_KEY`, and keep the matching values inside `DATABASE_URL` and `REDIS_URL`.
-3. Start the stack. Compose builds the image from this checkout.
-4. Open http://localhost:3000 and create an account. The CSV → DuckDB template is the first pipeline that needs no warehouse credentials.
-
-```bash
-git clone https://github.com/datanika-io/datanika-core.git datanika
-cd datanika
-cp .env.example .env
-# Edit .env with your settings
-docker compose up -d --build
-```
-
-App available at http://localhost:3000
-
-Agents: follow [AGENTS.md](AGENTS.md) for Compose self-host, the first pipeline, the first dbt model, and a schedule.
-
-### Development
-
-```bash
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
-docker compose up -d postgres redis  # infrastructure only
-uv run reflex run                     # starts on :3000 + :8000
-```
-
----
-
 ## Releases & versioning
 
 Datanika uses **`0.x` SemVer** with tagged releases (`v0.1.0`, …). While pre-1.0, breaking
@@ -79,7 +81,7 @@ public API contract.
 deployed to our hosted app and moves several times a day.
 
 ```bash
-git checkout v0.3.1            # source
+git checkout v0.4.0            # source
 docker compose up -d --build   # build the image from that source
 ```
 
@@ -87,7 +89,7 @@ The public core-only image is `ghcr.io/datanika-io/datanika`. Pin the immutable
 tag below. Do not pin `dev` or `latest`.
 
 ```bash
-docker pull ghcr.io/datanika-io/datanika:dev-bb151ad
+docker pull ghcr.io/datanika-io/datanika:v0.4.0
 cp .env.example .env
 # Edit .env with your settings
 docker compose -f docker-compose.core.yml up -d

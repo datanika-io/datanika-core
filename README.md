@@ -12,32 +12,15 @@ Datanika combines [dlt](https://dlthub.com) (extract + load) with [dbt-core](htt
 
 > Think Airbyte + dbt Cloud + Airflow — in one tool, self-hostable with Docker Compose.
 
----
+![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
 
-## Features
-
-🔌 **39 Connectors** — PostgreSQL, MySQL, Oracle, MongoDB, BigQuery, Snowflake, Stripe, HubSpot, Salesforce, Kafka, ClickHouse, S3, and more
-🔄 **dbt Transformations** — SQL models, tests, snapshots, packages, and source freshness built in
-📊 **Visual Pipeline Builder** — DAG editor with dependency management
-⏰ **Scheduling** — Cron-based with APScheduler, persistent across restarts
-📈 **Monitoring** — Run history, streaming logs, and dashboard stats
-🔐 **Enterprise Security** — RBAC, SSO (SAML/OIDC), audit logging, encrypted credentials
-🌍 **9 Languages** — English, German, French, Spanish, Russian, Greek, Chinese, Arabic, Serbian
-🔌 **REST API** — Full CRUD with OpenAPI/Swagger docs, rate limiting, and scoped API keys
-🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (26 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
-🚀 **Pipeline Templates** — One-click starter templates (Stripe→Postgres, Postgres→BigQuery, CSV→DuckDB) with prefilled connection configs
-🔔 **Notifications** — Slack, Telegram, email, and webhook alerts on run completion, plus an in-app notification center
-📦 **Self-Hostable** — Single `docker compose up` — no Kubernetes required
+The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
 
 ---
 
 ## Quick Start
 
 You need Docker Engine 24+ with Compose v2. This path clones the source and builds it. The clone directory must be named `datanika`: Compose builds from the parent directory and the Dockerfile copies from that name. A pinned pull of the public core-only image is under [Releases & versioning](#releases--versioning).
-
-![Model detail for the synthetic q3_signups table after a CSV load, with fourteen fixture rows previewed](docs/images/csv-first-run.png)
-
-The screenshot is a loaded model on fixture data. Company names and `example.com` addresses are synthetic.
 
 ### Docker (recommended)
 
@@ -56,6 +39,8 @@ docker compose up -d --build
 
 App available at http://localhost:3000
 
+If this saved you a glue repo, a star on this repository helps the next person find it.
+
 Agents: follow [AGENTS.md](AGENTS.md) for Compose self-host, the first pipeline, the first dbt model, and a schedule.
 
 ### Development
@@ -66,6 +51,23 @@ uv pip install -e ".[dev]"
 docker compose up -d postgres redis  # infrastructure only
 uv run reflex run                     # starts on :3000 + :8000
 ```
+
+---
+
+## Features
+
+🔌 **39 Connectors** — PostgreSQL, MySQL, Oracle, MongoDB, BigQuery, Snowflake, Stripe, HubSpot, Salesforce, Kafka, ClickHouse, S3, and more
+🔄 **dbt Transformations** — SQL models, tests, snapshots, packages, and source freshness built in
+📊 **Visual Pipeline Builder** — DAG editor with dependency management
+⏰ **Scheduling** — Cron-based with APScheduler, persistent across restarts
+📈 **Monitoring** — Run history, streaming logs, and dashboard stats
+🔐 **Enterprise Security** — RBAC, SSO (SAML/OIDC), audit logging, encrypted credentials
+🌍 **9 Languages** — English, German, French, Spanish, Russian, Greek, Chinese, Arabic, Serbian
+🔌 **REST API** — Full CRUD with OpenAPI/Swagger docs, rate limiting, and scoped API keys
+🤖 **AI-Agent Ready** — hosted + local [MCP server](#ai-agent-integration) (26 tools), `/llms.txt`, agent-guide.md, 5-tier capability API, compile+preview validation, typed error codes, `?wait=true`, `Idempotency-Key`, run cancellation
+🚀 **Pipeline Templates** — One-click starter templates (Stripe→Postgres, Postgres→BigQuery, CSV→DuckDB) with prefilled connection configs
+🔔 **Notifications** — Slack, Telegram, email, and webhook alerts on run completion, plus an in-app notification center
+📦 **Self-Hostable** — Single `docker compose up` — no Kubernetes required
 
 ---
 

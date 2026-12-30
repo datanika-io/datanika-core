@@ -97,6 +97,22 @@ def signup_page() -> rx.Component:
                             custom_attrs=autofill_attrs("new-password"),
                             width="100%",
                         ),
+                        rx.el.label(
+                            rx.text(_t["auth.hear_about"], size="2", weight="medium"),
+                            html_for="signup-hear-about",
+                        ),
+                        rx.el.select(
+                            rx.el.option(_t["auth.hear_about.skip"], value=""),
+                            rx.el.option(_t["auth.hear_about.search"], value="search"),
+                            rx.el.option(_t["auth.hear_about.colleague"], value="colleague"),
+                            rx.el.option(_t["auth.hear_about.social"], value="social"),
+                            rx.el.option(_t["auth.hear_about.blog"], value="blog"),
+                            rx.el.option(_t["auth.hear_about.ai_assistant"], value="ai_assistant"),
+                            rx.el.option(_t["auth.hear_about.other"], value="other"),
+                            id="signup-hear-about",
+                            name="hear_about",
+                            width="100%",
+                        ),
                         rx.button(
                             _t["auth.create_account"],
                             type="submit",

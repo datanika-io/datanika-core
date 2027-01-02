@@ -10,6 +10,9 @@ from datanika.plugin_registry import BILLING_ROUTE
 
 logger = logging.getLogger(__name__)
 
+# Bound every SMTP wait. A stalled mail server must not hang the caller.
+SMTP_TIMEOUT_SECONDS = 10
+
 
 class EmailService:
     """Sends emails via SMTP.  Disabled when ``smtp_host`` is empty."""
@@ -43,7 +46,14 @@ class EmailService:
     def is_enabled(self) -> bool:
         return bool(self._host)
 
-    def send(self, to: str, subject: str, html_body: str, text_body: str | None = None) -> bool:
+    def send(
+        self,
+        to: str,
+        subject: str,
+        html_body: str,
+        text_body: str | None = None,
+        reply_to: str | None = None,
+    ) -> bool:
         """Send an email.  Returns True on success, False on failure.
 
         ``text_body`` is optional and opt-in, so the pre-existing templates are
@@ -52,6 +62,9 @@ class EmailService:
         least-preferred first — which matters for deliverability: an HTML-only
         alternative is a spam-filter signal, and the password-reset message is
         the one email that has to land.
+
+        ``reply_to`` is optional and opt-in. Existing mail does not pass it, so
+        those messages keep the headers they already send.
         """
         if not self.is_enabled():
             return False
@@ -60,12 +73,14 @@ class EmailService:
         msg["From"] = f"{self._from_name} <{self._from_email}>"
         msg["To"] = to
         msg["Subject"] = subject
+        if reply_to:
+            msg["Reply-To"] = reply_to
         if text_body:
             msg.attach(MIMEText(text_body, "plain"))
         msg.attach(MIMEText(html_body, "html"))
 
         try:
-            with smtplib.SMTP(self._host, self._port) as server:
+            with smtplib.SMTP(self._host, self._port, timeout=SMTP_TIMEOUT_SECONDS) as server:
                 if self._use_tls:
                     server.starttls()
                 if self._user:

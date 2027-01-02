@@ -600,6 +600,16 @@ def _seed_identifiable_rows(conn) -> dict[str, int]:
         created_at=_ts(next(n)),
         updated_at=_ts(next(n)),
     )
+    ids["contact_messages"] = _insert(
+        conn,
+        "contact_messages",
+        name="Preservation Visitor",
+        email="preservation-visitor@qa.example.com",
+        message="preservation-contact-body",
+        created_at=_ts(next(n)),
+        telegram_status="sent",
+        email_status="failed",
+    )
     return ids
 
 

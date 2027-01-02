@@ -3,6 +3,7 @@ from datanika.models.audit_log import AuditAction, AuditLog
 from datanika.models.base import Base, TenantMixin, TimestampMixin
 from datanika.models.catalog_entry import CatalogEntry, CatalogEntryType
 from datanika.models.connection import Connection, ConnectionDirection, ConnectionType
+from datanika.models.contact_message import ContactMessage
 from datanika.models.dependency import Dependency, NodeType
 from datanika.models.invitation import Invitation, InvitationStatus
 from datanika.models.lineage import LineageEdge, LineageNode
@@ -54,6 +55,7 @@ __all__ = [
     "AuditAction",
     "CatalogEntry",
     "CatalogEntryType",
+    "ContactMessage",
     "LineageNode",
     "LineageEdge",
     "UploadedFile",

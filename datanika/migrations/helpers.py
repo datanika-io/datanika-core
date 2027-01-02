@@ -45,6 +45,8 @@ PUBLIC_TABLES: set[str] = {
     # The sign-in address (core#670). Person-scoped like the other sidecars.
     "audit_log_pii",
     "email_change_requests",
+    # Visitor contact-form mail (core#1851). Not tenant-scoped: no org_id.
+    "contact_messages",
 }
 
 # Tables managed by Alembic but not belonging to either category

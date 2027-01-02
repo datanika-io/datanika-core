@@ -95,6 +95,73 @@ class TestEmailServiceSend:
 
             assert result is False
 
+    def test_send_without_reply_to_omits_the_header(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send("to@test.com", "Subject", "<p>Body</p>")
+
+            assert result is True
+            payload = mock_smtp.sendmail.call_args[0][2]
+            assert "Reply-To:" not in payload
+
+    def test_send_sets_reply_to_when_given(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send(
+                "to@test.com",
+                "Subject",
+                "<p>Body</p>",
+                reply_to="sender@example.com",
+            )
+
+            assert result is True
+            payload = mock_smtp.sendmail.call_args[0][2]
+            assert "Reply-To: sender@example.com" in payload
+
+    def test_smtp_is_opened_with_a_timeout(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send("to@test.com", "Subject", "<p>Body</p>")
+
+            assert result is True
+            timeout = mock_smtp_class.call_args.kwargs.get("timeout")
+            if timeout is None and len(mock_smtp_class.call_args.args) >= 3:
+                timeout = mock_smtp_class.call_args.args[2]
+            assert timeout == 10
+
+    def test_send_accepts_a_non_ascii_reply_to(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send(
+                "to@test.com",
+                "Subject",
+                "<p>Body</p>",
+                reply_to="用户@example.com",
+            )
+
+            assert result is True
+            mock_smtp.sendmail.assert_called_once()
+            payload = mock_smtp.sendmail.call_args[0][2]
+            # smtplib.SMTP.sendmail encodes a str payload as ASCII.
+            if isinstance(payload, str):
+                payload.encode("ascii")
+            else:
+                payload.decode("ascii")
+            text = payload.decode("ascii") if isinstance(payload, bytes) else payload
+            assert "Reply-To:" in text
+
 
 class TestEmailTemplates:
     @pytest.fixture

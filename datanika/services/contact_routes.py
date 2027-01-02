@@ -19,6 +19,7 @@ remains.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import os
@@ -244,21 +245,21 @@ async def contact(request: Request) -> JSONResponse:
         return _no(429)
 
     try:
-        row_id = _persist(name, email, message)
+        row_id = await asyncio.to_thread(_persist, name, email, message)
     except Exception:
         logger.warning("contact form persist failed")
         return _no(503)
 
     telegram_status = "failed"
     try:
-        _deliver(name, email, message)
+        await asyncio.to_thread(_deliver, name, email, message)
         telegram_status = "sent"
     except Exception:
         logger.warning("contact form telegram delivery failed")
 
     email_status = "failed"
     try:
-        if _deliver_email(name, email, message):
+        if await asyncio.to_thread(_deliver_email, name, email, message):
             email_status = "sent"
         else:
             logger.warning("contact form email delivery failed")
@@ -266,7 +267,12 @@ async def contact(request: Request) -> JSONResponse:
         logger.warning("contact form email delivery failed")
 
     try:
-        _set_channel_status(row_id, telegram_status=telegram_status, email_status=email_status)
+        await asyncio.to_thread(
+            _set_channel_status,
+            row_id,
+            telegram_status=telegram_status,
+            email_status=email_status,
+        )
     except Exception:
         logger.warning("contact form status update failed")
 

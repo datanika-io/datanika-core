@@ -330,6 +330,19 @@ def test_telegram_failure_still_sends_email_and_stores_the_row(posted) -> None:
     assert rows[0].message == MESSAGE
 
 
+def test_a_non_ascii_sender_still_sends_email_with_reply_to(posted) -> None:
+    client, _ctor, http, email, engine = posted
+    resp = _send(client, _payload(email="用户@example.com"))
+    assert resp.status_code == 200
+    http.post.assert_called_once()
+    email.send.assert_called_once()
+    assert email.send.call_args.kwargs["reply_to"] == "用户@example.com"
+    rows = _rows(engine)
+    assert len(rows) == 1
+    assert rows[0].email == "用户@example.com"
+    assert rows[0].email_status == "sent"
+
+
 def test_email_failure_still_sends_telegram_and_stores_the_row(posted) -> None:
     client, _ctor, http, email, engine = posted
     email.send.return_value = False

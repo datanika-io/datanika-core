@@ -10,6 +10,9 @@ from datanika.plugin_registry import BILLING_ROUTE
 
 logger = logging.getLogger(__name__)
 
+# Bound every SMTP wait. A stalled mail server must not hang the caller.
+SMTP_TIMEOUT_SECONDS = 10
+
 
 class EmailService:
     """Sends emails via SMTP.  Disabled when ``smtp_host`` is empty."""
@@ -77,7 +80,7 @@ class EmailService:
         msg.attach(MIMEText(html_body, "html"))
 
         try:
-            with smtplib.SMTP(self._host, self._port) as server:
+            with smtplib.SMTP(self._host, self._port, timeout=SMTP_TIMEOUT_SECONDS) as server:
                 if self._use_tls:
                     server.starttls()
                 if self._user:

@@ -1,18 +1,25 @@
-"""POST /api/contact — one visitor message to the existing operator chat.
+"""POST /api/contact — persist one visitor message, then deliver it.
 
-core#1745. The landing page posts here. This is not an API-key route and it
-does not meter a run or write a row.
+core#1745 sent the message to Telegram and wrote no row. core#1851 stores the
+message first, then delivers it on Telegram and by email. A failure on one
+channel does not skip the other.
 
 The bot token and the chat id are the ones the infrastructure alerts already
 read (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`). They are never copied into a
 response. The bot URL is a constant: nothing in the JSON selects it.
 
 A delivery exception is logged as a static line. httpx puts the request URL,
-and therefore the bot token, in the exception text.
+and therefore the bot token, in the exception text. Logs never include the
+message body, the sender email, or the sender name.
+
+HTTP: persist failure is 503. A stored message with at least one successful
+channel is 200. A stored message whose both channels failed is 503; the row
+remains.
 """
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 
@@ -28,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 _ALLOWED_ORIGIN = "https://datanika.io"
 _BOT_API = "https://api.telegram.org"
+CONTACT_RECIPIENT = "info@datanika.io"
 
 # One address, one hour. Tight enough that a script cannot fill the on-call
 # chat, loose enough that a person who rewrites a message still gets through.
@@ -89,6 +97,22 @@ def _client_address(request: Request) -> str:
     return resolve_client_ip(headers)
 
 
+def _email_service():
+    from datanika.config import settings
+    from datanika.services.email_service import EmailService
+
+    return EmailService(
+        smtp_host=settings.smtp_host,
+        smtp_port=settings.smtp_port,
+        smtp_user=settings.smtp_user,
+        smtp_password=settings.smtp_password,
+        smtp_from_email=settings.smtp_from_email,
+        smtp_from_name=settings.smtp_from_name,
+        smtp_use_tls=settings.smtp_use_tls,
+        frontend_url=settings.frontend_url,
+    )
+
+
 def _deliver(name: str, email: str, message: str) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -101,6 +125,66 @@ def _deliver(name: str, email: str, message: str) -> None:
     status = getattr(response, "status_code", None)
     if not isinstance(status, int) or status >= 400:
         raise RuntimeError("contact delivery was refused")
+
+
+def _deliver_email(name: str, email: str, message: str) -> bool:
+    text = f"Name: {name}\nEmail: {email}\n\n{message}"
+    html_body = (
+        f"<p>Name: {html.escape(name)}</p>"
+        f"<p>Email: {html.escape(email)}</p>"
+        f"<p>{html.escape(message).replace(chr(10), '<br>')}</p>"
+    )
+    return bool(
+        _email_service().send(
+            CONTACT_RECIPIENT,
+            "Contact form message",
+            html_body,
+            text_body=text,
+            reply_to=email,
+        )
+    )
+
+
+def _persist(name: str, email: str, message: str) -> int:
+    from datanika.db import get_sync_session
+    from datanika.models.contact_message import ContactMessage
+
+    session = get_sync_session()
+    try:
+        row = ContactMessage(
+            name=name,
+            email=email,
+            message=message,
+            telegram_status="pending",
+            email_status="pending",
+        )
+        session.add(row)
+        session.commit()
+        return int(row.id)
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def _set_channel_status(row_id: int, *, telegram_status: str, email_status: str) -> None:
+    from datanika.db import get_sync_session
+    from datanika.models.contact_message import ContactMessage
+
+    session = get_sync_session()
+    try:
+        row = session.get(ContactMessage, row_id)
+        if row is None:
+            raise RuntimeError("contact row missing")
+        row.telegram_status = telegram_status
+        row.email_status = email_status
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 async def contact_options(request: Request) -> Response:
@@ -160,11 +244,35 @@ async def contact(request: Request) -> JSONResponse:
         return _no(429)
 
     try:
-        _deliver(name, email, message)
+        row_id = _persist(name, email, message)
     except Exception:
-        logger.warning("contact form delivery failed")
+        logger.warning("contact form persist failed")
         return _no(503)
-    return _cors(JSONResponse({"ok": True}))
+
+    telegram_status = "failed"
+    try:
+        _deliver(name, email, message)
+        telegram_status = "sent"
+    except Exception:
+        logger.warning("contact form telegram delivery failed")
+
+    email_status = "failed"
+    try:
+        if _deliver_email(name, email, message):
+            email_status = "sent"
+        else:
+            logger.warning("contact form email delivery failed")
+    except Exception:
+        logger.warning("contact form email delivery failed")
+
+    try:
+        _set_channel_status(row_id, telegram_status=telegram_status, email_status=email_status)
+    except Exception:
+        logger.warning("contact form status update failed")
+
+    if telegram_status == "sent" or email_status == "sent":
+        return _cors(JSONResponse({"ok": True}))
+    return _no(503)
 
 
 contact_routes = [

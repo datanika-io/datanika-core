@@ -95,6 +95,35 @@ class TestEmailServiceSend:
 
             assert result is False
 
+    def test_send_without_reply_to_omits_the_header(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send("to@test.com", "Subject", "<p>Body</p>")
+
+            assert result is True
+            payload = mock_smtp.sendmail.call_args[0][2]
+            assert "Reply-To:" not in payload
+
+    def test_send_sets_reply_to_when_given(self, svc):
+        with patch("datanika.services.email_service.smtplib.SMTP") as mock_smtp_class:
+            mock_smtp = MagicMock()
+            mock_smtp_class.return_value.__enter__ = MagicMock(return_value=mock_smtp)
+            mock_smtp_class.return_value.__exit__ = MagicMock(return_value=False)
+
+            result = svc.send(
+                "to@test.com",
+                "Subject",
+                "<p>Body</p>",
+                reply_to="sender@example.com",
+            )
+
+            assert result is True
+            payload = mock_smtp.sendmail.call_args[0][2]
+            assert "Reply-To: sender@example.com" in payload
+
 
 class TestEmailTemplates:
     @pytest.fixture
